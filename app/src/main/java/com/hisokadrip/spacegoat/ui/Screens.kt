@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hisokadrip.spacegoat.AppViewModel
 import com.hisokadrip.spacegoat.Tab
+import com.hisokadrip.spacegoat.sortedFor
 import com.hisokadrip.spacegoat.core.DupGroup
 import com.hisokadrip.spacegoat.core.JunkItem
 import com.hisokadrip.spacegoat.core.Kind
@@ -91,6 +92,14 @@ fun HomeScreen(vm: AppViewModel) {
                     Bar(if (st.total > 0) st.used.toFloat() / st.total else 0f, Modifier.fillMaxWidth())
                     Spacer(Modifier.height(6.dp))
                     Text("${formatBytes(st.free)} free", color = C.good, fontSize = 14.sp)
+                    vm.root?.let { r ->
+                        Spacer(Modifier.height(10.dp))
+                        Text("Your files: ${formatBytes(r.size)}. SpaceGoat can see and clean these.", color = C.text, fontSize = 14.sp)
+                        Text(
+                            "Apps, app data and Android itself: ${formatBytes((st.used - r.size).coerceAtLeast(0))}. Android keeps these private.",
+                            color = C.muted, fontSize = 13.sp,
+                        )
+                    }
                 }
             }
         }
@@ -208,6 +217,7 @@ fun askAccess(ctx: android.content.Context) {
 
 @Composable
 fun ExploreScreen(vm: AppViewModel) {
+    val ctx = LocalContext.current
     val root = vm.root ?: return NeedScan { vm.tab = Tab.Home }
     val folder = vm.current ?: root
     var confirm by remember { mutableStateOf(false) }
@@ -225,14 +235,22 @@ fun ExploreScreen(vm: AppViewModel) {
         }
         LazyColumn(Modifier.weight(1f)) {
             item { RingChart(folder, vm.treeVersion) { vm.open(it) } }
+            item {
+                Text(
+                    "Inner ring: what's in this folder. Outer ring: one level deeper. Tap a ring or a row to open it.",
+                    color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp),
+                )
+            }
+            if (folder === root) item { HiddenNote(vm) }
+            item { SortChips(vm.sort) { vm.sort = it } }
             if (folder.children.isEmpty()) item { Text("This folder is empty.", color = C.muted, modifier = Modifier.padding(20.dp)) }
-            items(folder.children, key = { it.path }) { n ->
+            items(folder.children.sortedFor(vm.sort), key = { it.path }) { n ->
                 NodeRow(
                     n,
                     if (folder.size > 0) n.size.toFloat() / folder.size else 0f,
                     n.path in vm.selected,
                     { vm.toggle(n.path) },
-                    if (n.isDir) ({ vm.open(n) }) else null,
+                    if (n.isDir) ({ vm.open(n) }) else ({ viewFile(ctx, n) }),
                     tickable = !isProtected(root, n.path),
                 )
             }
@@ -248,6 +266,18 @@ fun ExploreScreen(vm: AppViewModel) {
 @Composable
 fun CleanScreen(vm: AppViewModel) {
     val ctx = LocalContext.current
+    var cacheMsg by remember { mutableStateOf<String?>(null) }
+    val cacheLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { r ->
+        val before = vm.storage.free
+        vm.checkAccess()
+        cacheMsg = if (r.resultCode == android.app.Activity.RESULT_OK) {
+            "Done. Android cleared other apps' caches (${formatBytes((vm.storage.free - before).coerceAtLeast(0))} freed)."
+        } else {
+            "Nothing was cleared. Your phone may not allow this; use Storage settings instead."
+        }
+    }
     vm.root ?: return NeedScan { vm.tab = Tab.Home }
     var confirm by remember { mutableStateOf(false) }
     val ticked = vm.junk.filter { it.id in vm.junkTicked }
@@ -272,13 +302,19 @@ fun CleanScreen(vm: AppViewModel) {
                                 color = C.muted, fontSize = 13.sp,
                             )
                             Spacer(Modifier.height(10.dp))
-                            OutlinedButton(onClick = {
-                                try {
-                                    ctx.startActivity(Intent(StorageManager.ACTION_CLEAR_APP_CACHE))
-                                } catch (e: Exception) {
-                                    ctx.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
-                                }
-                            }) { Text("Clear app caches") }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = {
+                                    try {
+                                        cacheLauncher.launch(Intent(StorageManager.ACTION_CLEAR_APP_CACHE))
+                                    } catch (e: Exception) {
+                                        cacheMsg = "Your phone doesn't have this. Use Storage settings instead."
+                                    }
+                                }) { Text("Clear app caches") }
+                                TextButton(onClick = {
+                                    try { ctx.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) } catch (e: Exception) { }
+                                }) { Text("Storage settings") }
+                            }
+                            cacheMsg?.let { Text(it, color = C.warn, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
                         }
                     }
                 }
@@ -336,6 +372,7 @@ private fun JunkRow(j: JunkItem, ticked: Boolean, onTick: () -> Unit) {
 
 @Composable
 fun DupesScreen(vm: AppViewModel) {
+    val ctx = LocalContext.current
     val root = vm.root ?: return NeedScan { vm.tab = Tab.Home }
     var confirm by remember { mutableStateOf(false) }
     val groups = vm.dupes
@@ -373,7 +410,7 @@ fun DupesScreen(vm: AppViewModel) {
                     groups.forEachIndexed { gi, g ->
                         item(key = "g$gi") { GroupHeader(g) }
                         items(g.files, key = { "g$gi" + it.path }) { n ->
-                            NodeRow(n, 1f / g.files.size, n.path in vm.selected, { vm.toggle(n.path) }, null,
+                            NodeRow(n, 1f / g.files.size, n.path in vm.selected, { vm.toggle(n.path) }, { viewFile(ctx, n) },
                                 subtitle = n.path.removePrefix(root.path) + " · " + dateOf(n.modified))
                         }
                     }
@@ -400,11 +437,12 @@ private fun GroupHeader(g: DupGroup) {
 
 @Composable
 fun BiggestScreen(vm: AppViewModel) {
+    val ctx = LocalContext.current
     val root = vm.root ?: return NeedScan { vm.tab = Tab.Home }
     var kind by remember { mutableStateOf<Kind?>(null) }
     var confirm by remember { mutableStateOf(false) }
-    val list = vm.biggest.filter { kind == null || Kind.of(it.name) == kind }
-    val max = (list.firstOrNull()?.size ?: 1L).coerceAtLeast(1L)
+    val list = vm.biggest.filter { kind == null || Kind.of(it.name) == kind }.sortedFor(vm.sort)
+    val max = (list.maxOfOrNull { it.size } ?: 1L).coerceAtLeast(1L)
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f)) {
             item { Title("Biggest files", "The 200 largest files on your phone.") }
@@ -416,8 +454,9 @@ fun BiggestScreen(vm: AppViewModel) {
                     }
                 }
             }
+            item { SortChips(vm.sort) { vm.sort = it } }
             items(list, key = { it.path }) { n ->
-                NodeRow(n, n.size.toFloat() / max, n.path in vm.selected, { vm.toggle(n.path) }, null,
+                NodeRow(n, n.size.toFloat() / max, n.path in vm.selected, { vm.toggle(n.path) }, { viewFile(ctx, n) },
                     subtitle = n.path.removePrefix(root.path).substringBeforeLast('/').ifEmpty { "/" } + " · " + dateOf(n.modified))
             }
             item { Spacer(Modifier.height(16.dp)) }
@@ -431,4 +470,14 @@ fun BiggestScreen(vm: AppViewModel) {
 @Composable
 fun Centered(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize().heightIn(min = 200.dp), contentAlignment = Alignment.Center) { content() }
+}
+
+@Composable
+private fun HiddenNote(vm: AppViewModel) {
+    val r = vm.root ?: return
+    val hidden = (vm.storage.used - r.size).coerceAtLeast(0)
+    Text(
+        "These are your files (${formatBytes(r.size)}). Apps, app data and Android itself use another ${formatBytes(hidden)} that Android keeps private.",
+        color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp),
+    )
 }

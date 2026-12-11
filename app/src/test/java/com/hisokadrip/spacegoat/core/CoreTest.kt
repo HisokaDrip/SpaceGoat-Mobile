@@ -124,4 +124,25 @@ class CoreTest {
         assertEquals(Kind.Video, Kind.of("Clip.MP4"))
         assertEquals(Kind.Other, Kind.of("README"))
     }
+
+    @Test
+    fun deleteReportsBytesAndStopsMidFolder() {
+        val r = phone()
+        for (i in 1..20) write(r, "Big/f$i.bin", 10_000, i)
+        val root = Scanner().scan(r)
+        val big = root.find(File(r, "Big").path)!!
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        val seen = ArrayList<DeleteProgress>()
+        val res = deleteFromDisk(root, listOf(big), stop, 0L) { p ->
+            seen += p
+            if (p.files >= 5) stop.set(true)
+        }
+        assertTrue(res.stopped)
+        assertTrue(res.deleted in 5..19)
+        assertEquals(200_000L, seen.first().totalBytes)
+        assertEquals(20, seen.first().totalFiles)
+        res.gone.forEach { it.detach() }
+        assertEquals(20 - res.deleted, big.files)
+        assertTrue(File(r, "Big").exists())
+    }
 }

@@ -18,7 +18,9 @@ import com.hisokadrip.spacegoat.core.Node
 import com.hisokadrip.spacegoat.core.ScanProgress
 import com.hisokadrip.spacegoat.core.Scanner
 import com.hisokadrip.spacegoat.core.biggestFiles
-import com.hisokadrip.spacegoat.core.deleteNodes
+import com.hisokadrip.spacegoat.core.DeleteProgress
+import com.hisokadrip.spacegoat.core.deleteFromDisk
+import com.hisokadrip.spacegoat.core.detach
 import com.hisokadrip.spacegoat.core.findJunk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -32,7 +34,16 @@ data class StorageInfo(val total: Long, val free: Long) {
     val used: Long get() = total - free
 }
 
-data class DeleteState(val total: Int, val done: Int, val freed: Long, val current: String, val result: DeleteResult?)
+data class DeleteState(val progress: DeleteProgress, val result: DeleteResult?)
+
+enum class Sort(val label: String) { Size("Size"), Name("Name"), Date("Newest"), Type("Type") }
+
+fun List<Node>.sortedFor(s: Sort): List<Node> = when (s) {
+    Sort.Size -> sortedByDescending { it.size }
+    Sort.Name -> sortedWith(compareBy<Node>({ !it.isDir }, { it.name.lowercase() }))
+    Sort.Date -> sortedByDescending { it.modified }
+    Sort.Type -> sortedWith(compareBy<Node>({ !it.isDir }, { com.hisokadrip.spacegoat.core.Kind.of(it.name).ordinal }, { -it.size }))
+}
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     val storageRoot: File = Environment.getExternalStorageDirectory()
@@ -50,6 +61,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Bumped whenever the tree changes, so screens re-read it. */
     var treeVersion by mutableIntStateOf(0)
+
+    var sort by mutableStateOf(Sort.Size)
 
     // explore
     var current by mutableStateOf<Node?>(null)
@@ -186,14 +199,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (nodes.isEmpty() || deleting != null) return
         deleteCancel = AtomicBoolean(false)
         val cancel = deleteCancel
-        deleting = DeleteState(nodes.size, 0, 0, "", null)
+        deleting = DeleteState(DeleteProgress(0, nodes.sumOf { it.files }, 0, nodes.sumOf { it.size }, ""), null)
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
-                deleteNodes(r, nodes, cancel) { done, freed, cur ->
-                    viewModelScope.launch(Dispatchers.Main) { deleting = DeleteState(nodes.size, done, freed, cur, null) }
+                deleteFromDisk(r, nodes, cancel) { p ->
+                    viewModelScope.launch(Dispatchers.Main) { if (deleting?.result == null) deleting = DeleteState(p, null) }
                 }
             }
-            deleting = DeleteState(nodes.size, res.deleted, res.freed, "", res)
+            // Update the tree here, on the UI thread, so lists never see it half-changed.
+            res.gone.forEach { it.detach() }
+            val last = deleting?.progress ?: DeleteProgress(0, 0, 0, 0, "")
+            deleting = DeleteState(last.copy(files = res.deleted, freed = res.freed, current = ""), res)
             selected = emptySet()
             dupes = dupes?.map { g -> DupGroup(g.size, g.files.filter { it.file.exists() }) }?.filter { it.files.size > 1 }
             if (current?.let { it !== r && !it.file.exists() } == true) current = r

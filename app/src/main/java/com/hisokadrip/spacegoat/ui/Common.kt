@@ -2,6 +2,8 @@ package com.hisokadrip.spacegoat.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -118,13 +120,10 @@ fun NodeRow(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
-            .clickable(enabled = onOpen != null || tickable, role = if (onOpen != null) Role.Button else Role.Checkbox) {
+            .clickable(enabled = onOpen != null || tickable, role = Role.Button, onClickLabel = if (n.isDir) "open folder" else "open file") {
                 if (onOpen != null) onOpen() else onTick()
             }
-            .semantics(mergeDescendants = true) {
-                contentDescription = spoken
-                if (tickable) stateDescription = if (ticked) "ticked" else "not ticked"
-            }
+            .semantics(mergeDescendants = true) { contentDescription = spoken }
             .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -133,7 +132,7 @@ fun NodeRow(
                 checked = ticked,
                 onCheckedChange = { onTick() },
                 colors = CheckboxDefaults.colors(checkedColor = C.accent, uncheckedColor = C.muted),
-                modifier = Modifier.clearAndSetSemantics { },
+                modifier = Modifier.semantics { contentDescription = "Tick ${n.name}" },
             )
         } else {
             Spacer(Modifier.width(12.dp))
@@ -184,22 +183,34 @@ fun ConfirmDelete(count: Int, bytes: Long, onYes: () -> Unit, onNo: () -> Unit) 
 @Composable
 fun DeleteDialog(state: DeleteState, onStop: () -> Unit, onClose: () -> Unit) {
     val res = state.result
+    val p = state.progress
+    val fraction = when {
+        p.totalBytes > 0 -> p.freed.toFloat() / p.totalBytes
+        p.totalFiles > 0 -> p.files.toFloat() / p.totalFiles
+        else -> 0f
+    }
     AlertDialog(
         onDismissRequest = { if (res != null) onClose() },
-        title = { Text(if (res == null) "Deleting…" else "Freed ${formatBytes(res.freed)}") },
+        title = {
+            Text(
+                when {
+                    res == null -> "Deleting… ${(fraction * 100).toInt()}%"
+                    res.stopped -> "Stopped. Freed ${formatBytes(res.freed)}"
+                    else -> "Freed ${formatBytes(res.freed)}"
+                },
+            )
+        },
         text = {
             Column {
                 if (res == null) {
-                    LinearProgressIndicator(
-                        progress = { if (state.total == 0) 0f else state.done.toFloat() / state.total },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = C.accent,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Text("${state.done} of ${state.total} · ${formatBytes(state.freed)} freed", color = C.muted)
-                    if (state.current.isNotEmpty()) Text(state.current, color = C.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Bar(fraction, Modifier.fillMaxWidth().height(10.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Text("${formatBytes(p.freed)} of ${formatBytes(p.totalBytes)}", color = C.text)
+                    Text("${"%,d".format(p.files)} of ${plural(p.totalFiles, "file")}", color = C.muted)
+                    if (p.current.isNotEmpty()) Text(p.current, color = C.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
                 } else {
-                    Text("Deleted ${plural(res.deleted, "item")}.")
+                    Text("Deleted ${plural(res.deleted, "file")}.")
+                    if (res.stopped) Text("You stopped it. Everything not deleted yet is still there.", color = C.muted, modifier = Modifier.padding(top = 6.dp))
                     if (res.failed.isNotEmpty()) {
                         Text(
                             "${plural(res.failed.size, "item")} couldn't be deleted (protected or in use).",
@@ -214,6 +225,35 @@ fun DeleteDialog(state: DeleteState, onStop: () -> Unit, onClose: () -> Unit) {
         },
         containerColor = C.panel,
     )
+}
+
+/** Opens a file in another app (photo viewer, video player…). */
+fun viewFile(ctx: android.content.Context, n: Node) {
+    val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", n.file)
+    val ext = n.name.substringAfterLast('.', "").lowercase()
+    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+    val view = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime)
+        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    try {
+        ctx.startActivity(android.content.Intent.createChooser(view, "Open ${n.name}"))
+    } catch (e: Exception) {
+        android.widget.Toast.makeText(ctx, "No app can open this file.", android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** Size / Name / Newest / Type chips. */
+@Composable
+fun SortChips(current: com.hisokadrip.spacegoat.Sort, onPick: (com.hisokadrip.spacegoat.Sort) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Sort:", color = C.muted, fontSize = 13.sp)
+        com.hisokadrip.spacegoat.Sort.entries.forEach { o ->
+            androidx.compose.material3.FilterChip(current == o, { onPick(o) }, { Text(o.label) })
+        }
+    }
 }
 
 @Composable
