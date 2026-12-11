@@ -39,8 +39,8 @@ class Scanner(
     private val filesSeen = AtomicLong()
     private val bytesSeen = AtomicLong()
 
-    fun scan(root: File): Node {
-        val node = Node(root.name.ifEmpty { root.path }, root.path, true, 0, root.lastModified(), null)
+    fun scan(root: File, name: String = root.name.ifEmpty { root.path }): Node {
+        val node = Node(name, root.path, true, 0, root.lastModified(), null)
         val pool = ForkJoinPool(threads)
         try {
             pool.invoke(DirTask(root, node))

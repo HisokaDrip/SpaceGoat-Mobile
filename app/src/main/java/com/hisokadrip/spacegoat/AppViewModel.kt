@@ -26,7 +26,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
-enum class Tab(val label: String) { Home("Home"), Explore("Explore"), Clean("Clean up"), Dupes("Duplicates"), Biggest("Biggest") }
+enum class Tab(val label: String) { Home("Home"), Explore("Explore"), Clean("Clean up"), Dupes("Copies"), Biggest("Biggest") }
 
 data class StorageInfo(val total: Long, val free: Long) {
     val used: Long get() = total - free
@@ -97,7 +97,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val started = System.currentTimeMillis()
         viewModelScope.launch {
             val tree = withContext(Dispatchers.IO) {
-                Scanner(cancel) { p -> viewModelScope.launch(Dispatchers.Main) { scanProgress = p } }.scan(storageRoot)
+                Scanner(cancel) { p -> viewModelScope.launch(Dispatchers.Main) { scanProgress = p } }.scan(storageRoot, "Phone storage")
             }
             scanning = false
             if (cancel.get()) return@launch

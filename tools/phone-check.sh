@@ -78,8 +78,9 @@ sleep 2
 shot 2-scanned
 
 tap "Explore"; sleep 2; shot 3-explore
-tap "Movies"; sleep 2; shot 4-explore-movies
-adb shell input keyevent KEYCODE_BACK; sleep 2
+tap "Movies, folder"; sleep 2; shot 4-explore-movies
+seen "Trip" 5 || fail "opening Movies didn't show Trip"
+tap "Up one folder"; sleep 2
 
 tap "Clean up"; sleep 2; shot 5-cleanup
 seen "App installer files" 5 || fail "junk: installer files not found"
@@ -92,7 +93,7 @@ tap "=OK"
 adb shell ls /sdcard/Download/game.apk >/dev/null 2>&1 && fail "game.apk still there after clean up"
 adb shell ls /sdcard/DCIM/.thumbnails >/dev/null 2>&1 && fail ".thumbnails still there after clean up"
 
-tap "Duplicates"; sleep 1
+tap "=Copies"; sleep 1
 tap "Find duplicates"
 seen "Tick all but oldest" 60 || fail "duplicates not found"
 shot 8-duplicates
