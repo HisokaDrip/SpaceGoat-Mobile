@@ -381,7 +381,7 @@ fun DupesScreen(vm: AppViewModel) {
             }
             item { Spacer(Modifier.height(16.dp)) }
         }
-        val sel = vm.nodesFor(vm.selected)
+        val sel = groups.orEmpty().flatMap { it.files }.filter { it.path in vm.selected }
         SelectionBar(sel.size, sel.sumOf { it.size }, { vm.selected = emptySet() }) { confirm = true }
         if (confirm) ConfirmDelete(sel.size, sel.sumOf { it.size }, { confirm = false; vm.delete(sel) }) { confirm = false }
     }
