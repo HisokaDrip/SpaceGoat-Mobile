@@ -43,3 +43,61 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: SpaceGoat-Mobile.apk
+
+  # Opens the real release APK on an Android emulator, goes through every tab,
+  # deletes test files and checks nothing crashes. Screenshots go to the
+  # phone-check branch.
+  phone-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Build the APK
+        run: gradle --no-daemon :app:assembleRelease
+
+      - name: Make disk room for the emulator
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/share/swift || true
+
+      - name: Allow the emulator to use the processor directly
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run it on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          cores: 4
+          ram-size: 3072M
+          disk-size: 3000M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          script: bash tools/phone-check.sh app/build/outputs/apk/release/app-release.apk
+
+      - name: Save the result to the phone-check branch
+        if: always()
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p phone-check
+          printf 'commit: %s\nresult: %s\n' "$GITHUB_SHA" "$(cat phone-check/result.txt 2>/dev/null || echo unknown)" > phone-check/STATUS.txt
+          cd phone-check
+          git init -q -b phone-check
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Phone check ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:phone-check
