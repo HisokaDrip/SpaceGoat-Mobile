@@ -1,0 +1,434 @@
+package com.hisokadrip.spacegoat.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.storage.StorageManager
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Leaderboard
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.hisokadrip.spacegoat.AppViewModel
+import com.hisokadrip.spacegoat.Tab
+import com.hisokadrip.spacegoat.core.DupGroup
+import com.hisokadrip.spacegoat.core.JunkItem
+import com.hisokadrip.spacegoat.core.Kind
+import com.hisokadrip.spacegoat.core.Node
+import com.hisokadrip.spacegoat.core.formatBytes
+import com.hisokadrip.spacegoat.core.isProtected
+import com.hisokadrip.spacegoat.core.plural
+import com.hisokadrip.spacegoat.core.spokenBytes
+
+// ---------------------------------------------------------------- Home
+
+@Composable
+fun HomeScreen(vm: AppViewModel) {
+    val ctx = LocalContext.current
+    val st = vm.storage
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { Title("SpaceGoat", "See what is filling up your phone, then free the space.") }
+        item {
+            Card {
+                Column(Modifier.semantics(mergeDescendants = true) {}) {
+                    Text("Phone storage", color = C.muted, fontSize = 14.sp)
+                    Text(
+                        "${formatBytes(st.used)} used of ${formatBytes(st.total)}",
+                        color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Bar(if (st.total > 0) st.used.toFloat() / st.total else 0f, Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(6.dp))
+                    Text("${formatBytes(st.free)} free", color = C.good, fontSize = 14.sp)
+                }
+            }
+        }
+        if (!vm.hasAccess) {
+            item {
+                Card {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Lock, null, tint = C.warn)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Allow access to your files", color = C.text, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "SpaceGoat needs \"All files access\" to see what's taking space. Nothing leaves your phone.",
+                            color = C.muted,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Button(onClick = { askAccess(ctx) }, modifier = Modifier.fillMaxWidth()) { Text("Allow access") }
+                    }
+                }
+            }
+        } else {
+            item {
+                Card {
+                    Column {
+                        when {
+                            vm.scanning -> {
+                                Text("Scanning…", color = C.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.height(8.dp))
+                                LinearProgressIndicator(Modifier.fillMaxWidth(), color = C.accent)
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    "${plural(vm.scanProgress.files.toInt(), "file")} · ${formatBytes(vm.scanProgress.bytes)}",
+                                    color = C.muted,
+                                )
+                                Text(vm.scanProgress.current.removePrefix(vm.storageRoot.path), color = C.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedButton(onClick = { vm.stopScan() }) { Text("Stop") }
+                            }
+                            vm.root == null -> {
+                                Text("Find out what's using your space.", color = C.text, fontSize = 17.sp)
+                                Spacer(Modifier.height(12.dp))
+                                Button(onClick = { vm.scan() }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                                    Text("Scan my phone", fontSize = 16.sp)
+                                }
+                            }
+                            else -> {
+                                val r = vm.root!!
+                                Text("Scanned ${plural(r.files, "file")} in ${"%.1f".format(vm.scanMillis / 1000.0)} s", color = C.muted)
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedButton(onClick = { vm.scan() }) { Text("Scan again") }
+                            }
+                        }
+                    }
+                }
+            }
+            vm.root?.let { r ->
+                if (!vm.scanning) {
+                    val junk = vm.junk.filter { it.safe }.sumOf { it.size }
+                    item { Shortcut(Icons.Outlined.CleaningServices, "Clean up junk", "${formatBytes(junk)} of junk found") { vm.tab = Tab.Clean } }
+                    item { Shortcut(Icons.Outlined.ContentCopy, "Duplicates", vm.dupes?.let { "${formatBytes(it.sumOf { g -> g.wasted })} in copies" } ?: "Find files saved twice") { vm.tab = Tab.Dupes } }
+                    item { Shortcut(Icons.Outlined.Leaderboard, "Biggest files", vm.biggest.firstOrNull()?.let { "Largest: ${it.name}, ${formatBytes(it.size)}" } ?: "") { vm.tab = Tab.Biggest } }
+                    item {
+                        Text("Biggest folders", color = C.text, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp))
+                    }
+                    items(r.children.take(6), key = { it.path }) { n ->
+                        NodeRow(n, if (r.size > 0) n.size.toFloat() / r.size else 0f, false, {}, { vm.tab = Tab.Explore; vm.open(n) }, tickable = false)
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+@Composable
+private fun Shortcut(icon: ImageVector, title: String, sub: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(C.panel)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) {}
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = C.accent, modifier = Modifier.size(26.dp))
+        Spacer(Modifier.width(14.dp))
+        Column {
+            Text(title, color = C.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            if (sub.isNotEmpty()) Text(sub, color = C.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+fun askAccess(ctx: android.content.Context) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val i = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))
+        try {
+            ctx.startActivity(i)
+        } catch (e: Exception) {
+            ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        }
+    } else {
+        (ctx as? android.app.Activity)?.requestPermissions(
+            arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE, android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 1,
+        )
+    }
+}
+
+// ---------------------------------------------------------------- Explore
+
+@Composable
+fun ExploreScreen(vm: AppViewModel) {
+    val root = vm.root ?: return NeedScan { vm.tab = Tab.Home }
+    val folder = vm.current ?: root
+    var confirm by remember { mutableStateOf(false) }
+    @Suppress("UNUSED_VARIABLE") val v = vm.treeVersion
+    BackHandler(enabled = folder !== root) { vm.up() }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (folder !== root) {
+                IconButton(onClick = { vm.up() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Up one folder") }
+            } else Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if (folder === root) "Phone storage" else folder.name, color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(folder.path.removePrefix(root.path).ifEmpty { "/" }, color = C.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        LazyColumn(Modifier.weight(1f)) {
+            item { RingChart(folder, vm.treeVersion) { vm.open(it) } }
+            if (folder.children.isEmpty()) item { Text("This folder is empty.", color = C.muted, modifier = Modifier.padding(20.dp)) }
+            items(folder.children, key = { it.path }) { n ->
+                NodeRow(
+                    n,
+                    if (folder.size > 0) n.size.toFloat() / folder.size else 0f,
+                    n.path in vm.selected,
+                    { vm.toggle(n.path) },
+                    if (n.isDir) ({ vm.open(n) }) else null,
+                    tickable = !isProtected(root, n.path),
+                )
+            }
+        }
+        val sel = folder.children.filter { it.path in vm.selected }
+        SelectionBar(sel.size, sel.sumOf { it.size }, { vm.selected = emptySet() }) { confirm = true }
+        if (confirm) ConfirmDelete(sel.size, sel.sumOf { it.size }, { confirm = false; vm.delete(sel) }) { confirm = false }
+    }
+}
+
+// ---------------------------------------------------------------- Clean up
+
+@Composable
+fun CleanScreen(vm: AppViewModel) {
+    val ctx = LocalContext.current
+    vm.root ?: return NeedScan { vm.tab = Tab.Home }
+    var confirm by remember { mutableStateOf(false) }
+    val ticked = vm.junk.filter { it.id in vm.junkTicked }
+    val total = ticked.sumOf { it.size }
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f)) {
+            item { Title("Clean up", "Junk that piles up on its own.") }
+            if (vm.junk.isEmpty()) item { Text("No junk found. Nice.", color = C.muted, modifier = Modifier.padding(20.dp)) }
+            items(vm.junk, key = { it.id }) { j ->
+                JunkRow(j, j.id in vm.junkTicked) {
+                    vm.junkTicked = if (j.id in vm.junkTicked) vm.junkTicked - j.id else vm.junkTicked + j.id
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                item {
+                    Card {
+                        Column {
+                            Text("Other apps' cache", color = C.text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Apps keep temporary files you can't see from here. Android can clear them all for you; apps just load a bit slower the first time.",
+                                color = C.muted, fontSize = 13.sp,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedButton(onClick = {
+                                try {
+                                    ctx.startActivity(Intent(StorageManager.ACTION_CLEAR_APP_CACHE))
+                                } catch (e: Exception) {
+                                    ctx.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
+                                }
+                            }) { Text("Clear app caches") }
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+        if (ticked.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().background(C.panel2).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${formatBytes(total)} selected", color = C.text, modifier = Modifier.weight(1f))
+                Button(onClick = { confirm = true }) { Text("Clean") }
+            }
+        }
+        if (confirm) {
+            val nodes = ticked.flatMap { it.nodes }
+            ConfirmDelete(nodes.size, total, { confirm = false; vm.delete(nodes) }) { confirm = false }
+        }
+    }
+}
+
+@Composable
+private fun JunkRow(j: JunkItem, ticked: Boolean, onTick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(C.panel)
+            .clickable(role = Role.Checkbox, onClick = onTick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "${j.title}, ${spokenBytes(j.size)}, ${plural(j.nodes.size, "item")}. " +
+                    (if (j.safe) "Safe to delete. " else "Check first. ") + j.explain
+                stateDescription = if (ticked) "ticked" else "not ticked"
+            }
+            .padding(12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Checkbox(ticked, { onTick() }, colors = CheckboxDefaults.colors(checkedColor = C.accent, uncheckedColor = C.muted), modifier = Modifier.clearAndSetSemantics { })
+        Spacer(Modifier.width(6.dp))
+        Column(Modifier.weight(1f).padding(top = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(j.title, color = C.text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Text(formatBytes(j.size), color = C.text, fontWeight = FontWeight.SemiBold)
+            }
+            Text(
+                if (j.safe) "Safe to delete · ${plural(j.nodes.size, "item")}" else "Check first · ${plural(j.nodes.size, "item")}",
+                color = if (j.safe) C.good else C.warn, fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(j.explain, color = C.muted, fontSize = 13.sp)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Duplicates
+
+@Composable
+fun DupesScreen(vm: AppViewModel) {
+    val root = vm.root ?: return NeedScan { vm.tab = Tab.Home }
+    var confirm by remember { mutableStateOf(false) }
+    val groups = vm.dupes
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f)) {
+            item { Title("Duplicates", "The same file saved more than once. Files are compared by what's inside, not by name.") }
+            when {
+                vm.dupesRunning -> item {
+                    Card {
+                        Column {
+                            Text("Comparing files…", color = C.text)
+                            Spacer(Modifier.height(8.dp))
+                            LinearProgressIndicator(progress = { vm.dupesProgress }, modifier = Modifier.fillMaxWidth(), color = C.accent)
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(onClick = { vm.stopDupes() }) { Text("Stop") }
+                        }
+                    }
+                }
+                groups == null -> item {
+                    Card {
+                        Button(onClick = { vm.findDupes() }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Find duplicates") }
+                    }
+                }
+                groups.isEmpty() -> item { Text("No duplicates found.", color = C.muted, modifier = Modifier.padding(20.dp)) }
+                else -> {
+                    item {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "${plural(groups.size, "group")} · ${formatBytes(groups.sumOf { it.wasted })} in extra copies",
+                                color = C.text, modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { vm.tickAllButOldest() }) { Text("Tick all but oldest") }
+                        }
+                    }
+                    groups.forEachIndexed { gi, g ->
+                        item(key = "g$gi") { GroupHeader(g) }
+                        items(g.files, key = { "g$gi" + it.path }) { n ->
+                            NodeRow(n, 1f / g.files.size, n.path in vm.selected, { vm.toggle(n.path) }, null,
+                                subtitle = n.path.removePrefix(root.path) + " · " + dateOf(n.modified))
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+        val sel = vm.nodesFor(vm.selected)
+        SelectionBar(sel.size, sel.sumOf { it.size }, { vm.selected = emptySet() }) { confirm = true }
+        if (confirm) ConfirmDelete(sel.size, sel.sumOf { it.size }, { confirm = false; vm.delete(sel) }) { confirm = false }
+    }
+}
+
+@Composable
+private fun GroupHeader(g: DupGroup) {
+    Text(
+        "${g.files.size} copies of ${formatBytes(g.size)} · ${formatBytes(g.wasted)} extra",
+        color = C.accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
+        modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 2.dp),
+    )
+}
+
+// ---------------------------------------------------------------- Biggest files
+
+@Composable
+fun BiggestScreen(vm: AppViewModel) {
+    val root = vm.root ?: return NeedScan { vm.tab = Tab.Home }
+    var kind by remember { mutableStateOf<Kind?>(null) }
+    var confirm by remember { mutableStateOf(false) }
+    val list = vm.biggest.filter { kind == null || Kind.of(it.name) == kind }
+    val max = (list.firstOrNull()?.size ?: 1L).coerceAtLeast(1L)
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f)) {
+            item { Title("Biggest files", "The 200 largest files on your phone.") }
+            item {
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(kind == null, { kind = null }, { Text("All") })
+                    Kind.entries.filter { k -> vm.biggest.any { Kind.of(it.name) == k } }.forEach { k ->
+                        FilterChip(kind == k, { kind = k }, { Text(k.label) })
+                    }
+                }
+            }
+            items(list, key = { it.path }) { n ->
+                NodeRow(n, n.size.toFloat() / max, n.path in vm.selected, { vm.toggle(n.path) }, null,
+                    subtitle = n.path.removePrefix(root.path).substringBeforeLast('/').ifEmpty { "/" } + " · " + dateOf(n.modified))
+            }
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+        val sel = list.filter { it.path in vm.selected }
+        SelectionBar(sel.size, sel.sumOf { it.size }, { vm.selected = emptySet() }) { confirm = true }
+        if (confirm) ConfirmDelete(sel.size, sel.sumOf { it.size }, { confirm = false; vm.delete(sel) }) { confirm = false }
+    }
+}
+
+@Composable
+fun Centered(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize().heightIn(min = 200.dp), contentAlignment = Alignment.Center) { content() }
+}

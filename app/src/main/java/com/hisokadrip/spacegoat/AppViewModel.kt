@@ -1,0 +1,207 @@
+package com.hisokadrip.spacegoat
+
+import android.app.Application
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.hisokadrip.spacegoat.core.DeleteResult
+import com.hisokadrip.spacegoat.core.DupGroup
+import com.hisokadrip.spacegoat.core.DuplicateFinder
+import com.hisokadrip.spacegoat.core.JunkItem
+import com.hisokadrip.spacegoat.core.Node
+import com.hisokadrip.spacegoat.core.ScanProgress
+import com.hisokadrip.spacegoat.core.Scanner
+import com.hisokadrip.spacegoat.core.biggestFiles
+import com.hisokadrip.spacegoat.core.deleteNodes
+import com.hisokadrip.spacegoat.core.findJunk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+
+enum class Tab(val label: String) { Home("Home"), Explore("Explore"), Clean("Clean up"), Dupes("Duplicates"), Biggest("Biggest") }
+
+data class StorageInfo(val total: Long, val free: Long) {
+    val used: Long get() = total - free
+}
+
+data class DeleteState(val total: Int, val done: Int, val freed: Long, val current: String, val result: DeleteResult?)
+
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+    val storageRoot: File = Environment.getExternalStorageDirectory()
+
+    var tab by mutableStateOf(Tab.Home)
+    var hasAccess by mutableStateOf(false)
+    var storage by mutableStateOf(readStorage())
+
+    // scan
+    var root by mutableStateOf<Node?>(null)
+    var scanning by mutableStateOf(false)
+    var scanProgress by mutableStateOf(ScanProgress(0, 0, ""))
+    var scanMillis by mutableStateOf(0L)
+    private var scanCancel = AtomicBoolean(false)
+
+    /** Bumped whenever the tree changes, so screens re-read it. */
+    var treeVersion by mutableIntStateOf(0)
+
+    // explore
+    var current by mutableStateOf<Node?>(null)
+
+    // selection, shared by the lists
+    var selected by mutableStateOf(setOf<String>())
+
+    // derived lists
+    var junk by mutableStateOf<List<JunkItem>>(emptyList())
+    var junkTicked by mutableStateOf(setOf<String>())
+    var biggest by mutableStateOf<List<Node>>(emptyList())
+
+    // duplicates
+    var dupes by mutableStateOf<List<DupGroup>?>(null)
+    var dupesRunning by mutableStateOf(false)
+    var dupesProgress by mutableStateOf(0f)
+    private var dupesCancel = AtomicBoolean(false)
+
+    // delete
+    var deleting by mutableStateOf<DeleteState?>(null)
+    private var deleteCancel = AtomicBoolean(false)
+
+    fun checkAccess() {
+        hasAccess = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            getApplication<Application>().checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        storage = readStorage()
+    }
+
+    private fun readStorage(): StorageInfo = try {
+        val s = StatFs(Environment.getExternalStorageDirectory().path)
+        StorageInfo(s.totalBytes, s.availableBytes)
+    } catch (e: Exception) {
+        StorageInfo(0, 0)
+    }
+
+    fun scan() {
+        if (scanning || !hasAccess) return
+        scanning = true
+        scanCancel = AtomicBoolean(false)
+        val cancel = scanCancel
+        val started = System.currentTimeMillis()
+        viewModelScope.launch {
+            val tree = withContext(Dispatchers.IO) {
+                Scanner(cancel) { p -> viewModelScope.launch(Dispatchers.Main) { scanProgress = p } }.scan(storageRoot)
+            }
+            scanning = false
+            if (cancel.get()) return@launch
+            scanMillis = System.currentTimeMillis() - started
+            root = tree
+            current = tree
+            selected = emptySet()
+            dupes = null
+            refreshDerived()
+            storage = readStorage()
+        }
+    }
+
+    fun stopScan() = scanCancel.set(true)
+
+    private fun refreshDerived() {
+        val r = root ?: return
+        viewModelScope.launch {
+            val (j, b) = withContext(Dispatchers.Default) { findJunk(r) to r.biggestFiles(200) }
+            junk = j
+            junkTicked = j.filter { it.safe }.map { it.id }.toSet()
+            biggest = b
+            treeVersion++
+        }
+    }
+
+    fun open(n: Node) {
+        if (n.isDir) {
+            current = n
+            selected = emptySet()
+        }
+    }
+
+    fun up(): Boolean {
+        val p = current?.parent ?: return false
+        current = p
+        selected = emptySet()
+        return true
+    }
+
+    fun toggle(path: String) {
+        selected = if (path in selected) selected - path else selected + path
+    }
+
+    fun findDupes() {
+        val r = root ?: return
+        if (dupesRunning) return
+        dupesRunning = true
+        dupesProgress = 0f
+        dupesCancel = AtomicBoolean(false)
+        val cancel = dupesCancel
+        viewModelScope.launch {
+            val groups = withContext(Dispatchers.IO) {
+                DuplicateFinder(cancelled = cancel) { done, total ->
+                    viewModelScope.launch(Dispatchers.Main) { dupesProgress = if (total == 0) 1f else done.toFloat() / total }
+                }.find(r)
+            }
+            dupesRunning = false
+            if (!cancel.get()) dupes = groups
+        }
+    }
+
+    fun stopDupes() = dupesCancel.set(true)
+
+    /** Ticks every copy except the oldest in each group. */
+    fun tickAllButOldest() {
+        val g = dupes ?: return
+        selected = g.flatMap { it.files.drop(1) }.map { it.path }.toSet()
+    }
+
+    fun nodesFor(paths: Set<String>): List<Node> {
+        val r = root ?: return emptyList()
+        val wanted = paths.toHashSet()
+        val out = ArrayList<Node>()
+        val stack = ArrayDeque<Node>().apply { addLast(r) }
+        while (stack.isNotEmpty() && out.size < wanted.size) {
+            val n = stack.removeLast()
+            if (n.path in wanted) out += n
+            n.children.forEach { stack.addLast(it) }
+        }
+        return out
+    }
+
+    fun delete(nodes: List<Node>) {
+        val r = root ?: return
+        if (nodes.isEmpty() || deleting != null) return
+        deleteCancel = AtomicBoolean(false)
+        val cancel = deleteCancel
+        deleting = DeleteState(nodes.size, 0, 0, "", null)
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                deleteNodes(r, nodes, cancel) { done, freed, cur ->
+                    viewModelScope.launch(Dispatchers.Main) { deleting = DeleteState(nodes.size, done, freed, cur, null) }
+                }
+            }
+            deleting = DeleteState(nodes.size, res.deleted, res.freed, "", res)
+            selected = emptySet()
+            dupes = dupes?.map { g -> DupGroup(g.size, g.files.filter { it.file.exists() }) }?.filter { it.files.size > 1 }
+            if (current?.let { it !== r && !it.file.exists() } == true) current = r
+            refreshDerived()
+            storage = readStorage()
+        }
+    }
+
+    fun stopDelete() = deleteCancel.set(true)
+    fun closeDelete() { deleting = null }
+}
