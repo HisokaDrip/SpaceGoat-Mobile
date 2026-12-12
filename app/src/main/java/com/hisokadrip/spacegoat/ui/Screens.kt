@@ -521,7 +521,8 @@ private fun Breakdown(vm: AppViewModel) {
                     Box(Modifier.weight(1f)) {
                         Legend(C.cyan, "Apps and app data", apps?.let { formatBytes(it) } ?: "Working it out…")
                     }
-                    Text("See apps ›", color = C.accent, fontSize = 14.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("See apps ›", color = C.accent, fontSize = 14.sp, maxLines = 1)
                 }
             }
             Legend(C.warn, "Android system and other", system?.let { formatBytes(it) } ?: "—")

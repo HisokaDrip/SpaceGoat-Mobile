@@ -67,7 +67,7 @@ adb shell 'cp /sdcard/Movies/Trip/clip.mp4 /sdcard/Download/clip-copy.mp4'
 adb shell 'dd if=/dev/urandom of=/sdcard/Download/game.apk bs=1048576 count=6 2>/dev/null'
 adb shell 'dd if=/dev/urandom of=/sdcard/DCIM/.thumbnails/t1.jpg bs=1024 count=300 2>/dev/null'
 adb shell 'echo hello > /sdcard/Download/app.log'
-adb shell 'mkdir -p /sdcard/BigTest; for i in $(seq 1 3000); do head -c 65536 /dev/urandom > /sdcard/BigTest/f$i.bin; done'
+adb shell 'mkdir -p /sdcard/BigTest; for i in $(seq 1 8000); do head -c 65536 /dev/urandom > /sdcard/BigTest/f$i.bin; done'
 adb logcat -c
 
 log "start"
@@ -90,13 +90,13 @@ tap "Up one folder"; sleep 2
 tap "Tick BigTest"
 tap "=Delete"; sleep 1
 tap "=Delete"
-sleep 0.6; shot 4b-deleting
+sleep 0.3; shot 4b-deleting
 tap "=Stop"; sleep 2
 shot 4c-stopped
 seen "Stopped" 10 || fail "Stop didn't stop the delete"
 left=$(adb shell 'ls /sdcard/BigTest 2>/dev/null | wc -l' | tr -d '\r ')
-log "files left after Stop: $left of 3000"
-{ [ -n "$left" ] && [ "$left" -gt 0 ] && [ "$left" -lt 3000 ]; } || fail "expected some files deleted and some left after Stop, got $left"
+log "files left after Stop: $left of 8000"
+{ [ -n "$left" ] && [ "$left" -gt 0 ] && [ "$left" -lt 8000 ]; } || fail "expected some files deleted and some left after Stop, got $left"
 tap "=OK"
 
 tap "Clean up"; sleep 2; shot 5-cleanup
