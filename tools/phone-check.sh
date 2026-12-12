@@ -35,7 +35,8 @@ for n in root.iter("node"):
         break
 PY
 )
-    if [ -n "$xy" ]; then adb shell input tap $xy; log "tapped '$1' at $xy"; sleep 2; return 0; fi
+    # PRE: wait after the screen dump before tapping (a dump briefly switches off other accessibility services)
+    if [ -n "$xy" ]; then sleep "${PRE:-0}"; adb shell input tap $xy; log "tapped '$1' at $xy"; sleep 2; return 0; fi
     # not on screen yet: scroll the list up a bit and look again
     adb shell input swipe 160 450 160 250 300
     sleep 1
@@ -171,8 +172,10 @@ if [ -n "$T" ]; then
   shot 16-biggest-apps
   TRIES=25 tap "$L, app"; sleep 2
   shot 17-app-sheet
-  tap "Clear cache ("
-  seen "Cleared cache" 60 || fail "helper didn't finish clearing cache"
+  PRE=4 tap "Clear cache ("
+  sleep 6; shot 18a-helper-working
+  sleep 20   # no screen dumps here: uiautomator turns accessibility services off while it reads the screen
+  seen "Cleared cache" 30 || fail "helper didn't finish clearing cache"
   shot 18-cache-cleared
   adb shell ls /data/data/$T/cache/sg_cache.bin >/dev/null 2>&1 && fail "cache file still there after helper"
   adb shell ls /data/data/$T/files/sg_marker >/dev/null 2>&1 || fail "clear cache wrongly removed app data"
@@ -180,8 +183,10 @@ if [ -n "$T" ]; then
   TRIES=25 tap "$L, app"; sleep 2
   tap "Clear all data"; sleep 1
   shot 19-confirm-data
-  tap "Yes, clear data"
-  seen "Cleared data" 60 || fail "helper didn't finish clearing data"
+  PRE=4 tap "Yes, clear data"
+  sleep 6; shot 19a-helper-working
+  sleep 20
+  seen "Cleared data" 30 || fail "helper didn't finish clearing data"
   shot 20-data-cleared
   adb shell ls /data/data/$T/files/sg_marker >/dev/null 2>&1 && fail "data file still there after helper"
   tap "=OK"
