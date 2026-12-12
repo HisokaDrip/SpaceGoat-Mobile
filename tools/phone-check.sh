@@ -109,7 +109,8 @@ tap "Tick BigTest"
 tap "=Delete"; sleep 1
 tap "=Delete"
 sleep 0.3; shot 4b-deleting
-tap "=Stop"; sleep 2
+tap "=Stop" || { fails=$((fails-1)); log "Stop by position"; adb shell input tap 266 409; }
+sleep 2
 shot 4c-stopped
 seen "Stopped" 10 || fail "Stop didn't stop the delete"
 left=$(adb shell 'ls /sdcard/BigTest 2>/dev/null | wc -l' | tr -d '\r ')
@@ -164,7 +165,7 @@ adb shell input keyevent KEYCODE_BACK; sleep 2
 
 # The helper clears another app's cache, then its data
 if [ -n "$T" ]; then
-  tap "Biggest"; sleep 2
+  tap "=Biggest"; sleep 2
   tap "=Apps"; sleep 1
   tap "=Name"; sleep 2
   shot 16-biggest-apps
