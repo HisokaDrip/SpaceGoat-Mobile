@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">SpaceGoat</string>
+    <string name="helper_name">SpaceGoat helper</string>
+    <string name="helper_description">Only works when you ask SpaceGoat to clear app cache or app data. It opens each app\'s page in Settings and presses the Clear button for you. It reads nothing else and sends nothing anywhere.</string>
 </resources>

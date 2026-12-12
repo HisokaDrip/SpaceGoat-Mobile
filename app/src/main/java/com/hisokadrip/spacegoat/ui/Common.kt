@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -61,10 +62,27 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-fun Title(text: String, sub: String? = null) {
-    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp)) {
-        Text(text, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = C.text, modifier = Modifier.semantics { heading() })
-        if (sub != null) Text(sub, color = C.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp))
+fun Title(text: String, sub: String? = null, vm: com.hisokadrip.spacegoat.AppViewModel? = null) {
+    Column(Modifier.padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(text, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = C.text, modifier = Modifier.weight(1f).semantics { heading() })
+            if (vm != null) RefreshButton(vm)
+        }
+        if (sub != null) Text(sub, color = C.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp, end = 12.dp))
+    }
+}
+
+/** Scans files again and reloads app sizes. Spins while working. */
+@Composable
+fun RefreshButton(vm: com.hisokadrip.spacegoat.AppViewModel) {
+    if (vm.busy) {
+        Box(Modifier.size(48.dp).semantics { contentDescription = "Refreshing" }, contentAlignment = Alignment.Center) {
+            androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), color = C.accent, strokeWidth = 2.dp)
+        }
+    } else {
+        androidx.compose.material3.IconButton(onClick = { vm.refresh() }) {
+            Icon(androidx.compose.material.icons.Icons.Outlined.Refresh, "Refresh", tint = C.text)
+        }
     }
 }
 

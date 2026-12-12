@@ -27,11 +27,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Leaderboard
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.FilterChip
@@ -61,7 +64,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hisokadrip.spacegoat.AppUsage
 import com.hisokadrip.spacegoat.AppViewModel
+import com.hisokadrip.spacegoat.clean.AppCleaner
 import com.hisokadrip.spacegoat.Tab
 import com.hisokadrip.spacegoat.sortedFor
 import com.hisokadrip.spacegoat.core.DupGroup
@@ -80,7 +85,7 @@ fun HomeScreen(vm: AppViewModel) {
     val ctx = LocalContext.current
     val st = vm.storage
     LazyColumn(Modifier.fillMaxSize()) {
-        item { Title("SpaceGoat", "See what is filling up your phone, then free the space.") }
+        item { Title("SpaceGoat", "See what is filling up your phone, then free the space.", vm) }
         item {
             Card {
                 Column(Modifier.semantics(mergeDescendants = true) {}) {
@@ -227,6 +232,7 @@ fun ExploreScreen(vm: AppViewModel) {
                 Text(if (folder === root) "Phone storage" else folder.name, color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(folder.path.removePrefix(root.path).ifEmpty { "/" }, color = C.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            RefreshButton(vm)
         }
         LazyColumn(Modifier.weight(1f)) {
             item { RingChart(folder, vm.treeVersion) { vm.open(it) } }
@@ -238,6 +244,7 @@ fun ExploreScreen(vm: AppViewModel) {
             }
             if (folder === root) item { HiddenNote(vm) }
             item { SortChips(vm.sort) { vm.sort = it } }
+            if (folder === root) item { AppsEntry(vm, root.size) }
             if (folder.children.isEmpty()) item { Text("This folder is empty.", color = C.muted, modifier = Modifier.padding(20.dp)) }
             items(folder.children.sortedFor(vm.sort), key = { it.path }) { n ->
                 NodeRow(
@@ -279,41 +286,20 @@ fun CleanScreen(vm: AppViewModel) {
     val total = ticked.sumOf { it.size }
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f)) {
-            item { Title("Clean up", "Junk that piles up on its own.") }
+            item { Title("Clean up", "Junk that piles up on its own, and app caches.", vm) }
             if (vm.junk.isEmpty()) item { Text("No junk found. Nice.", color = C.muted, modifier = Modifier.padding(20.dp)) }
             items(vm.junk, key = { it.id }) { j ->
                 JunkRow(j, j.id in vm.junkTicked) {
                     vm.junkTicked = if (j.id in vm.junkTicked) vm.junkTicked - j.id else vm.junkTicked + j.id
                 }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                item {
-                    Card {
-                        Column {
-                            Text("Other apps' cache", color = C.text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "Apps keep temporary files you can't see from here. Android can clear them all for you; apps just load a bit slower the first time.",
-                                color = C.muted, fontSize = 13.sp,
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = {
-                                    try {
-                                        cacheLauncher.launch(Intent(StorageManager.ACTION_CLEAR_APP_CACHE))
-                                    } catch (e: Exception) {
-                                        cacheMsg = "Your phone doesn't have this. Use Storage settings instead."
-                                    }
-                                }) { Text("Clear app caches") }
-                                TextButton(onClick = {
-                                    try { ctx.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) } catch (e: Exception) { }
-                                }) { Text("Storage settings") }
-                            }
-                            cacheMsg?.let { Text(it, color = C.warn, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
-                        }
-                    }
+            item { AppCachesCard(vm, cacheMsg, onSystemClear = {
+                try {
+                    cacheLauncher.launch(Intent(StorageManager.ACTION_CLEAR_APP_CACHE))
+                } catch (e: Exception) {
+                    cacheMsg = "Your phone doesn't have this. Use the button above instead."
                 }
-            }
+            }) }
             item { Spacer(Modifier.height(16.dp)) }
         }
         if (ticked.isNotEmpty()) {
@@ -373,7 +359,7 @@ fun DupesScreen(vm: AppViewModel) {
     val groups = vm.dupes
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f)) {
-            item { Title("Duplicates", "The same file saved more than once. Files are compared by what's inside, not by name.") }
+            item { Title("Copies", "The same file saved more than once. Files are compared by what's inside, not by name.", vm) }
             when {
                 vm.dupesRunning -> item {
                     Card {
@@ -411,6 +397,12 @@ fun DupesScreen(vm: AppViewModel) {
                     }
                 }
             }
+            item {
+                Text(
+                    "Apps and app data are not checked for copies. Android locks app data, so no app can look inside it.",
+                    color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                )
+            }
             item { Spacer(Modifier.height(16.dp)) }
         }
         val sel = groups.orEmpty().flatMap { it.files }.filter { it.path in vm.selected }
@@ -434,32 +426,51 @@ private fun GroupHeader(g: DupGroup) {
 fun BiggestScreen(vm: AppViewModel) {
     val ctx = LocalContext.current
     val root = vm.root ?: return NeedScan { vm.tab = Tab.Home }
-    var kind by remember { mutableStateOf<Kind?>(null) }
+    // null = everything, "apps" = apps only, else a file kind
+    var filter by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf(false) }
-    val list = vm.biggest.filter { kind == null || Kind.of(it.name) == kind }.sortedFor(vm.sort)
-    val max = (list.maxOfOrNull { it.size } ?: 1L).coerceAtLeast(1L)
+    var sheet by remember { mutableStateOf<AppUsage?>(null) }
+    val files = when (filter) {
+        null -> vm.biggest
+        "apps" -> emptyList()
+        else -> vm.biggest.filter { Kind.of(it.name).name == filter }
+    }.sortedFor(vm.sort)
+    val apps = if (filter == null || filter == "apps") vm.apps.orEmpty().filter { it.total > 0 } else emptyList()
+    // Apps and files in one list. Sorted by size they mix; other sorts put files first.
+    val rows: List<Any> = if (vm.sort == com.hisokadrip.spacegoat.Sort.Size) {
+        (files + apps).sortedByDescending { if (it is Node) it.size else (it as AppUsage).total }
+    } else files + apps.sortedBy { it.label.lowercase() }
+    val max = rows.maxOfOrNull { if (it is Node) it.size else (it as AppUsage).total }?.coerceAtLeast(1L) ?: 1L
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f)) {
-            item { Title("Biggest files", "The 200 largest files on your phone.") }
+            item { Title("Biggest", "The largest files and apps on your phone.", vm) }
             item {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(kind == null, { kind = null }, { Text("All") })
+                    FilterChip(filter == null, { filter = null }, { Text("All") })
+                    FilterChip(filter == "apps", { filter = "apps" }, { Text("Apps") })
                     Kind.entries.filter { k -> vm.biggest.any { Kind.of(it.name) == k } }.forEach { k ->
-                        FilterChip(kind == k, { kind = k }, { Text(k.label) })
+                        FilterChip(filter == k.name, { filter = k.name }, { Text(k.label) })
                     }
                 }
             }
             item { SortChips(vm.sort) { vm.sort = it } }
-            items(list, key = { it.path }) { n ->
-                NodeRow(n, n.size.toFloat() / max, n.path in vm.selected, { vm.toggle(n.path) }, { viewFile(ctx, n) },
-                    subtitle = n.path.removePrefix(root.path).substringBeforeLast('/').ifEmpty { "/" } + " · " + dateOf(n.modified))
+            if ((filter == null || filter == "apps") && !vm.usageAccess) item { UsageAccessCard() }
+            items(rows, key = { if (it is Node) "f" + it.path else "a" + (it as AppUsage).pkg }) { r ->
+                if (r is Node) {
+                    NodeRow(r, r.size.toFloat() / max, r.path in vm.selected, { vm.toggle(r.path) }, { viewFile(ctx, r) },
+                        subtitle = r.path.removePrefix(root.path).substringBeforeLast('/').ifEmpty { "/" } + " · " + dateOf(r.modified))
+                } else {
+                    val a = r as AppUsage
+                    AppRow(a, a.total.toFloat() / max) { sheet = a }
+                }
             }
             item { Spacer(Modifier.height(16.dp)) }
         }
-        val sel = list.filter { it.path in vm.selected }
+        val sel = files.filter { it.path in vm.selected }
         SelectionBar(sel.size, sel.sumOf { it.size }, { vm.selected = emptySet() }) { confirm = true }
         if (confirm) ConfirmDelete(sel.size, sel.sumOf { it.size }, { confirm = false; vm.delete(sel) }) { confirm = false }
     }
+    sheet?.let { AppSheet(vm, it) { sheet = null } }
 }
 
 @Composable
@@ -472,7 +483,7 @@ private fun HiddenNote(vm: AppViewModel) {
     val r = vm.root ?: return
     val hidden = (vm.storage.used - r.size).coerceAtLeast(0)
     Text(
-        "These are your files (${formatBytes(r.size)}). Apps and Android itself use another ${formatBytes(hidden)}: see them on Home.",
+        "These are your files (${formatBytes(r.size)}). Apps and Android itself use another ${formatBytes(hidden)}. Tap "Apps and app data" below to see the apps.",
         color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp),
     )
 }
@@ -543,19 +554,125 @@ private fun Legend(color: androidx.compose.ui.graphics.Color, label: String, val
 
 // ---------------------------------------------------------------- Apps
 
+fun openUsageAccess(ctx: android.content.Context) {
+    try {
+        ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+    } catch (e: Exception) {
+        try { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) } catch (e: Exception) { }
+    }
+}
+
+fun openAppInfo(ctx: android.content.Context, pkg: String) {
+    try { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))) } catch (e: Exception) { }
+}
+
+/** Starts a clean, or returns false if the helper is off. */
+private fun startClean(vm: AppViewModel, apps: List<AppUsage>, mode: AppCleaner.Mode): Boolean {
+    if (!AppCleaner.ready) return false
+    vm.freeBeforeClean = vm.storage.free
+    AppCleaner.start(apps.map { it.pkg to it.label }, mode)
+    return true
+}
+
+@Composable
+fun UsageAccessCard() {
+    val ctx = LocalContext.current
+    Card {
+        Column {
+            Text("See apps too", color = C.text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(
+                "Android tells SpaceGoat how big each app is only after you allow \"Usage access\".",
+                color = C.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp),
+            )
+            OutlinedButton(onClick = { openUsageAccess(ctx) }, modifier = Modifier.padding(top = 8.dp)) { Text("Allow Usage access") }
+        }
+    }
+}
+
+/** The "Apps and app data" row at the top of Explore. */
+@Composable
+fun AppsEntry(vm: AppViewModel, filesSize: Long) {
+    val ctx = LocalContext.current
+    val apps = vm.apps
+    val total = apps?.sumOf { it.total }
+    val sub = when {
+        !vm.usageAccess -> "Tap to allow Usage access and see them"
+        apps == null -> "Working it out…"
+        else -> "${plural(apps.size, "app")} · ${formatBytes(apps.sumOf { it.cache })} of cache"
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable(role = Role.Button) { if (vm.usageAccess) vm.showApps = true else openUsageAccess(ctx) }
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Apps and app data, " + (total?.let { spokenBytes(it) } ?: "") + ". $sub"
+            }
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(Modifier.width(40.dp))
+        Icon(Icons.Outlined.Apps, null, tint = C.cyan, modifier = Modifier.size(28.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Apps and app data", color = C.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Text(total?.let { formatBytes(it) } ?: "", color = C.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            }
+            Spacer(Modifier.height(4.dp))
+            val whole = (filesSize + (total ?: 0)).coerceAtLeast(1L)
+            Bar((total ?: 0).toFloat() / whole, Modifier.fillMaxWidth(), C.cyan)
+            Text(sub, color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp))
+        }
+    }
+}
+
+@Composable
+fun AppRow(a: AppUsage, share: Float, onOpen: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable(role = Role.Button, onClickLabel = "open", onClick = onOpen)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "${a.label}, app, ${spokenBytes(a.total)}. Cache ${spokenBytes(a.cache)}"
+            }
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(Modifier.width(40.dp))
+        Icon(Icons.Outlined.Apps, null, tint = C.cyan, modifier = Modifier.size(28.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(a.label, color = C.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                Text(formatBytes(a.total), color = C.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            }
+            Spacer(Modifier.height(4.dp))
+            Bar(share, Modifier.fillMaxWidth(), C.cyan)
+            Text(
+                "App · Data ${formatBytes((a.data - a.cache).coerceAtLeast(0))} · Cache ${formatBytes(a.cache)}",
+                color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp),
+            )
+        }
+    }
+}
+
 @Composable
 fun AppsScreen(vm: AppViewModel) {
-    val ctx = LocalContext.current
     BackHandler { vm.showApps = false }
+    var sheet by remember { mutableStateOf<AppUsage?>(null) }
     val list = vm.apps
     LazyColumn(Modifier.fillMaxSize()) {
         item {
-            Row(Modifier.padding(start = 4.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { vm.showApps = false }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to Home") }
-                Text("Apps", color = C.text, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+            Row(Modifier.padding(start = 4.dp, end = 8.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { vm.showApps = false }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+                Text("Apps and app data", color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
+                RefreshButton(vm)
             }
             Text(
-                "How much space each app uses, biggest first. Tap an app to open its settings, where you can clear its cache, clear its data or uninstall it.",
+                "Every app, biggest first. Tap one to clear its cache, clear its data or uninstall it.",
                 color = C.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
             )
         }
@@ -569,36 +686,183 @@ fun AppsScreen(vm: AppViewModel) {
                 )
             }
             val max = (list.firstOrNull()?.total ?: 1L).coerceAtLeast(1L)
-            items(list, key = { it.pkg }) { a ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 64.dp)
-                        .clickable(role = Role.Button, onClickLabel = "open app settings") {
-                            ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${a.pkg}")))
-                        }
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = "${a.label}, ${spokenBytes(a.total)}. App ${spokenBytes(a.app)}, data ${spokenBytes(a.data - a.cache)}, cache ${spokenBytes(a.cache)}"
-                        }
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                ) {
-                    Column(Modifier.fillMaxWidth()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(a.label, color = C.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Spacer(Modifier.width(8.dp))
-                            Text(formatBytes(a.total), color = C.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Bar(a.total.toFloat() / max, Modifier.fillMaxWidth(), C.cyan)
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            "App ${formatBytes(a.app)} · Data ${formatBytes((a.data - a.cache).coerceAtLeast(0))} · Cache ${formatBytes(a.cache)}",
-                            color = C.muted, fontSize = 12.sp,
-                        )
-                    }
-                }
-            }
+            items(list, key = { it.pkg }) { a -> AppRow(a, a.total.toFloat() / max) { sheet = a } }
         }
         item { Spacer(Modifier.height(16.dp)) }
     }
+    sheet?.let { AppSheet(vm, it) { sheet = null } }
+}
+
+/** One app: sizes and the Clear cache / Clear data / Uninstall buttons. */
+@Composable
+fun AppSheet(vm: AppViewModel, a: AppUsage, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    var askData by remember { mutableStateOf(false) }
+    var askHelper by remember { mutableStateOf(false) }
+    val canData = !AppCleaner.neverClearData(a.pkg, ctx.packageName)
+    val data = (a.data - a.cache).coerceAtLeast(0)
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = C.panel,
+        title = { Text(a.label, color = C.text) },
+        text = {
+            Column {
+                Text("App: ${formatBytes(a.app)}", color = C.text)
+                Text("Data: ${formatBytes(data)}", color = C.text)
+                Text("Cache: ${formatBytes(a.cache)}", color = C.text)
+                if (a.system) Text("This is a system app.", color = C.warn, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = { if (startClean(vm, listOf(a), AppCleaner.Mode.Cache)) onClose() else askHelper = true },
+                    enabled = a.cache > 0, modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (a.cache > 0) "Clear cache (${formatBytes(a.cache)})" else "No cache to clear") }
+                if (canData) {
+                    OutlinedButton(onClick = { askData = true }, modifier = Modifier.fillMaxWidth()) { Text("Clear all data") }
+                }
+                if (!a.system && a.pkg != ctx.packageName) {
+                    OutlinedButton(onClick = {
+                        try { ctx.startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${a.pkg}"))) } catch (e: Exception) { }
+                        onClose()
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Uninstall") }
+                }
+                TextButton(onClick = { openAppInfo(ctx, a.pkg) }, modifier = Modifier.fillMaxWidth()) { Text("Open in Settings") }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+    )
+    if (askData) {
+        AlertDialog(
+            onDismissRequest = { askData = false },
+            containerColor = C.panel,
+            title = { Text("Clear all data for ${a.label}?", color = C.text) },
+            text = {
+                Text(
+                    "This wipes the app's own files, settings and logins, like it was just installed. " +
+                        "You'll need to log in again. Your photos and files in phone storage stay." +
+                        if (a.system) "\n\nThis is a system app: clearing it can reset some phone settings." else "",
+                    color = C.text,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        askData = false
+                        if (startClean(vm, listOf(a), AppCleaner.Mode.Data)) onClose() else askHelper = true
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = C.bad),
+                ) { Text("Yes, clear data") }
+            },
+            dismissButton = { TextButton(onClick = { askData = false }) { Text("Cancel") } },
+        )
+    }
+    if (askHelper) HelperDialog(manual = a.pkg) { askHelper = false }
+}
+
+/** Explains the helper and how to turn it on. */
+@Composable
+fun HelperDialog(manual: String? = null, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = C.panel,
+        title = { Text("Turn on the SpaceGoat helper", color = C.text) },
+        text = {
+            Column {
+                Text(
+                    "Android doesn't let one app wipe another app's cache or data. " +
+                        "The helper opens each app in Settings and presses the Clear button for you. It does nothing else.",
+                    color = C.text,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("1. Tap \"Turn on\". Find SpaceGoat helper (it may be under Downloaded apps) and switch it on.", color = C.muted, fontSize = 13.sp)
+                Text(
+                    "2. If Android says \"Restricted setting\": tap \"App info\" here, tap ⋮ at the top, then \"Allow restricted settings\". Then do step 1 again.",
+                    color = C.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp),
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(onClick = {
+                    try { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e: Exception) { }
+                    onClose()
+                }, modifier = Modifier.fillMaxWidth()) { Text("Turn on") }
+                OutlinedButton(onClick = { openAppInfo(ctx, ctx.packageName) }, modifier = Modifier.fillMaxWidth()) { Text("App info") }
+                if (manual != null) {
+                    TextButton(onClick = { openAppInfo(ctx, manual); onClose() }, modifier = Modifier.fillMaxWidth()) { Text("Do it by hand instead") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+    )
+}
+
+/** Clean up: all app caches at once. */
+@Composable
+fun AppCachesCard(vm: AppViewModel, msg: String?, onSystemClear: () -> Unit) {
+    val ctx = LocalContext.current
+    var askHelper by remember { mutableStateOf(false) }
+    Card {
+        Column {
+            Text("App caches", color = C.text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.semantics { heading() })
+            Spacer(Modifier.height(4.dp))
+            val apps = vm.apps
+            if (!vm.usageAccess) {
+                Text("Allow Usage access to see how much cache each app keeps.", color = C.muted, fontSize = 13.sp)
+                OutlinedButton(onClick = { openUsageAccess(ctx) }, modifier = Modifier.padding(top = 8.dp)) { Text("Allow Usage access") }
+            } else if (apps == null) {
+                Text("Working it out…", color = C.muted, fontSize = 13.sp)
+            } else {
+                val withCache = apps.filter { it.cache >= 100 * 1024 && it.pkg != ctx.packageName }.sortedByDescending { it.cache }
+                val sum = withCache.sumOf { it.cache }
+                Text("${formatBytes(sum)} of cache in ${plural(withCache.size, "app")}", color = C.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Cache is temporary. Clearing it is safe; apps just load a bit slower the first time.",
+                    color = C.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp),
+                )
+                if (withCache.isNotEmpty()) {
+                    Text(
+                        "Most: " + withCache.take(3).joinToString(", ") { "${it.label} ${formatBytes(it.cache)}" },
+                        color = C.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(onClick = { if (!startClean(vm, withCache, AppCleaner.Mode.Cache)) askHelper = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Clear all app caches")
+                    }
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                TextButton(onClick = onSystemClear) { Text("Or let Android clear them") }
+            }
+            msg?.let { Text(it, color = C.warn, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)) }
+            Text(
+                "To clear one app's data, open Apps and tap the app.",
+                color = C.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp),
+            )
+            if (vm.usageAccess) TextButton(onClick = { vm.showApps = true }) { Text("Open Apps") }
+        }
+    }
+    if (askHelper) HelperDialog { askHelper = false }
+}
+
+/** Shown when the helper finishes. */
+@Composable
+fun CleanResultDialog(vm: AppViewModel, st: AppCleaner.Status) {
+    val freed = (vm.storage.free - vm.freeBeforeClean).coerceAtLeast(0)
+    val what = if (st.mode == AppCleaner.Mode.Cache) "cache" else "data"
+    AlertDialog(
+        onDismissRequest = { AppCleaner.dismiss() },
+        containerColor = C.panel,
+        title = { Text(if (st.stopped) "Stopped" else "Cleared $what", color = C.text) },
+        text = {
+            Column {
+                Text("Done for ${st.ok} of ${plural(st.total, "app")}. Freed about ${formatBytes(freed)}.", color = C.text)
+                if (st.failed.isNotEmpty()) {
+                    Text(
+                        "Couldn't do: ${st.failed.take(5).joinToString(", ")}${if (st.failed.size > 5) " and ${st.failed.size - 5} more" else ""}. " +
+                            "Tap the app and use Open in Settings to do it by hand.",
+                        color = C.warn, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { AppCleaner.dismiss() }) { Text("OK") } },
+    )
 }

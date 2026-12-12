@@ -22,6 +22,7 @@ import com.hisokadrip.spacegoat.core.DeleteProgress
 import com.hisokadrip.spacegoat.core.deleteFromDisk
 import com.hisokadrip.spacegoat.core.detach
 import com.hisokadrip.spacegoat.core.findJunk
+import com.hisokadrip.spacegoat.core.find
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,7 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 enum class Tab(val label: String) { Home("Home"), Explore("Explore"), Clean("Clean up"), Dupes("Copies"), Biggest("Biggest") }
 
 /** How much one installed app uses. Data includes its cache. */
-data class AppUsage(val pkg: String, val label: String, val app: Long, val data: Long, val cache: Long) {
+data class AppUsage(val pkg: String, val label: String, val app: Long, val data: Long, val cache: Long, val system: Boolean = false) {
     val total: Long get() = app + data
 }
 
@@ -121,7 +122,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 pm.getInstalledApplications(0).mapNotNull { ai ->
                     try {
                         val st = ssm.queryStatsForPackage(android.os.storage.StorageManager.UUID_DEFAULT, ai.packageName, user)
-                        AppUsage(ai.packageName, pm.getApplicationLabel(ai).toString(), st.appBytes, st.dataBytes, st.cacheBytes)
+                        AppUsage(
+                            ai.packageName, pm.getApplicationLabel(ai).toString(), st.appBytes, st.dataBytes, st.cacheBytes,
+                            ai.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0,
+                        )
                     } catch (e: Exception) {
                         null
                     }
@@ -129,13 +133,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             apps = list
             appsLoading = false
+            appsLoadedAt = System.currentTimeMillis()
         }
     }
 
+    private var appsLoadedAt = 0L
+
     fun checkAccess() {
-        val had = usageAccess
         usageAccess = checkUsageAccess()
-        if (usageAccess && (!had || apps == null)) loadApps()
+        // Reload app sizes when coming back (for example after clearing an app in Settings).
+        if (usageAccess && System.currentTimeMillis() - appsLoadedAt > 3000) loadApps()
         hasAccess = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Environment.isExternalStorageManager()
         } else {
@@ -152,7 +159,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         StorageInfo(0, 0)
     }
 
-    fun scan() {
+    /** Free space before an app clean started, to show how much it freed. */
+    var freeBeforeClean = 0L
+
+    val busy: Boolean get() = scanning || appsLoading || dupesRunning
+
+    /** The refresh button: scans files again, reloads app sizes, and redoes copies if they were shown. */
+    fun refresh() {
+        storage = readStorage()
+        usageAccess = checkUsageAccess()
+        if (usageAccess) loadApps()
+        scan(redoDupes = dupes != null)
+    }
+
+    fun scan(redoDupes: Boolean = false) {
         if (scanning || !hasAccess) return
         scanning = true
         scanCancel = AtomicBoolean(false)
@@ -165,12 +185,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             scanning = false
             if (cancel.get()) return@launch
             scanMillis = System.currentTimeMillis() - started
+            val keep = current?.path
             root = tree
-            current = tree
+            current = keep?.let { p -> tree.find(p) } ?: tree
             selected = emptySet()
             dupes = null
             refreshDerived()
             storage = readStorage()
+            if (redoDupes) findDupes()
         }
     }
 

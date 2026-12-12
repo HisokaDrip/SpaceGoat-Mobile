@@ -57,7 +57,7 @@ fun App(vm: AppViewModel = viewModel()) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = vm.tab == t,
-                        onClick = { vm.tab = t },
+                        onClick = { vm.tab = t; vm.showApps = false },
                         icon = { Icon(iconFor(t), null) },
                         label = { Text(t.label, fontSize = 11.sp, maxLines = 1) },
                         colors = NavigationBarItemDefaults.colors(
@@ -73,8 +73,8 @@ fun App(vm: AppViewModel = viewModel()) {
         },
     ) { pad ->
         Box(Modifier.fillMaxSize().background(C.bg).padding(pad)) {
-            when (vm.tab) {
-                Tab.Home -> if (vm.showApps) com.hisokadrip.spacegoat.ui.AppsScreen(vm) else HomeScreen(vm)
+            if (vm.showApps) com.hisokadrip.spacegoat.ui.AppsScreen(vm) else when (vm.tab) {
+                Tab.Home -> HomeScreen(vm)
                 Tab.Explore -> ExploreScreen(vm)
                 Tab.Clean -> CleanScreen(vm)
                 Tab.Dupes -> DupesScreen(vm)
@@ -83,6 +83,10 @@ fun App(vm: AppViewModel = viewModel()) {
         }
     }
     vm.deleting?.let { DeleteDialog(it, onStop = { vm.stopDelete() }, onClose = { vm.closeDelete() }) }
+    com.hisokadrip.spacegoat.clean.AppCleaner.status?.takeIf { it.finished }?.let { st ->
+        androidx.compose.runtime.LaunchedEffect(st) { vm.checkAccess(); vm.loadApps() }
+        com.hisokadrip.spacegoat.ui.CleanResultDialog(vm, st)
+    }
 }
 
 private fun iconFor(t: Tab) = when (t) {

@@ -55,10 +55,28 @@ seen() { # waits up to $2 seconds for text $1
 
 crashed() { adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime: Process: $PKG" >/dev/null; }
 
+# root lets the test put a cache file and a data file inside another app, to check the helper clears them
+adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
+
 log "installing"
 adb install -r "$APK" || { fail "install"; echo FAIL > "$OUT/result.txt"; exit 1; }
 adb shell appops set $PKG MANAGE_EXTERNAL_STORAGE allow
 adb shell appops set $PKG GET_USAGE_STATS allow
+# turn on the SpaceGoat helper (what the user does in Accessibility settings)
+adb shell settings put secure enabled_accessibility_services $PKG/$PKG.clean.CleanerService
+adb shell settings put secure accessibility_enabled 1
+
+# an app for the helper to clean
+T=""; L=""
+for pair in com.google.android.deskclock:Clock com.android.deskclock:Clock com.google.android.calendar:Calendar com.android.calendar:Calendar com.google.android.contacts:Contacts com.android.contacts:Contacts; do
+  p=${pair%%:*}
+  if adb shell pm path "$p" >/dev/null 2>&1; then T=$p; L=${pair#*:}; break; fi
+done
+log "helper target: $T ($L)"
+if [ -n "$T" ]; then
+  adb shell "mkdir -p /data/data/$T/cache /data/data/$T/files && dd if=/dev/urandom of=/data/data/$T/cache/sg_cache.bin bs=1048576 count=3 2>/dev/null && echo hi > /data/data/$T/files/sg_marker && chown -R \$(stat -c %u:%g /data/data/$T) /data/data/$T/cache /data/data/$T/files && restorecon -R /data/data/$T"
+  adb shell ls -l /data/data/$T/cache /data/data/$T/files
+fi
 
 log "test files"
 adb shell 'mkdir -p /sdcard/Download /sdcard/DCIM/.thumbnails /sdcard/Movies/Trip /sdcard/EmptyOne/Inner'
@@ -131,6 +149,49 @@ tap "See apps"; sleep 4
 shot 13-apps
 seen "SpaceGoat" 20 || fail "apps list doesn't show SpaceGoat itself"
 adb shell input keyevent KEYCODE_BACK; sleep 2
+
+# Apps inside Explore, and the refresh button
+tap "Explore"; sleep 2
+adb shell input swipe 160 450 160 150 300; sleep 1
+seen "Apps and app data" 10 || fail "explore: no Apps and app data row"
+shot 14-explore-apps
+tap "=Refresh"; sleep 1
+seen "Phone storage" 30 || fail "explore broke after refresh"
+tap "Apps and app data"; sleep 3
+shot 15-apps-list
+seen "Every app, biggest first" 10 || fail "apps list didn't open from explore"
+adb shell input keyevent KEYCODE_BACK; sleep 2
+
+# The helper clears another app's cache, then its data
+if [ -n "$T" ]; then
+  tap "Biggest"; sleep 2
+  tap "=Apps"; sleep 1
+  tap "=Name"; sleep 2
+  shot 16-biggest-apps
+  tap "$L, app"; sleep 2
+  shot 17-app-sheet
+  tap "Clear cache ("
+  seen "Cleared cache" 60 || fail "helper didn't finish clearing cache"
+  shot 18-cache-cleared
+  adb shell ls /data/data/$T/cache/sg_cache.bin >/dev/null 2>&1 && fail "cache file still there after helper"
+  adb shell ls /data/data/$T/files/sg_marker >/dev/null 2>&1 || fail "clear cache wrongly removed app data"
+  tap "=OK"
+  tap "$L, app"; sleep 2
+  tap "Clear all data"; sleep 1
+  shot 19-confirm-data
+  tap "Yes, clear data"
+  seen "Cleared data" 60 || fail "helper didn't finish clearing data"
+  shot 20-data-cleared
+  adb shell ls /data/data/$T/files/sg_marker >/dev/null 2>&1 && fail "data file still there after helper"
+  tap "=OK"
+fi
+
+# refresh on every tab
+for t in "Clean up" "=Copies" "Home"; do
+  tap "$t"; sleep 2
+  seen "Refresh" 5 || fail "no refresh button on $t"
+done
+shot 21-home-end
 
 if crashed; then
   fail "app crashed"
