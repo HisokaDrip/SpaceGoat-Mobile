@@ -15,7 +15,7 @@ shot() { adb exec-out screencap -p > "$OUT/$1.png"; log "screenshot $1"; }
 
 # tap the first element whose text or description contains $1
 tap() {
-  for try in 1 2 3 4 5; do
+  for try in $(seq 1 ${TRIES:-5}); do
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
     adb pull /sdcard/ui.xml "$OUT/ui.xml" >/dev/null 2>&1
     xy=$(python3 - "$1" "$OUT/ui.xml" <<'PY'
@@ -169,7 +169,7 @@ if [ -n "$T" ]; then
   tap "=Apps"; sleep 1
   tap "=Name"; sleep 2
   shot 16-biggest-apps
-  tap "$L, app"; sleep 2
+  TRIES=25 tap "$L, app"; sleep 2
   shot 17-app-sheet
   tap "Clear cache ("
   seen "Cleared cache" 60 || fail "helper didn't finish clearing cache"
@@ -177,7 +177,7 @@ if [ -n "$T" ]; then
   adb shell ls /data/data/$T/cache/sg_cache.bin >/dev/null 2>&1 && fail "cache file still there after helper"
   adb shell ls /data/data/$T/files/sg_marker >/dev/null 2>&1 || fail "clear cache wrongly removed app data"
   tap "=OK"
-  tap "$L, app"; sleep 2
+  TRIES=25 tap "$L, app"; sleep 2
   tap "Clear all data"; sleep 1
   shot 19-confirm-data
   tap "Yes, clear data"

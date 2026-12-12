@@ -652,7 +652,7 @@ fun AppRow(a: AppUsage, share: Float, onOpen: () -> Unit) {
             Spacer(Modifier.height(4.dp))
             Bar(share, Modifier.fillMaxWidth(), C.cyan)
             Text(
-                "App · Data ${formatBytes((a.data - a.cache).coerceAtLeast(0))} · Cache ${formatBytes(a.cache)}",
+                "App ${formatBytes(a.app)} · Data ${formatBytes((a.data - a.cache).coerceAtLeast(0))} · Cache ${formatBytes(a.cache)}",
                 color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp),
             )
         }
