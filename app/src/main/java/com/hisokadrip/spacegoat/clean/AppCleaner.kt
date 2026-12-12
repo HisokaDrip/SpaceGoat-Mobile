@@ -64,6 +64,9 @@ object AppCleaner {
         pkg == self || pkg == "com.android.settings" || pkg == "android"
 }
 
+/** Step-by-step logging, for checking the helper on a test phone. */
+internal object BuildLog { val on = true }
+
 class CleanerService : AccessibilityService() {
     private enum class Step { Idle, OpenStorage, Press, Confirm, Settle }
 
@@ -157,7 +160,7 @@ class CleanerService : AccessibilityService() {
         if (step == Step.Idle) return
         // Look in every window on screen except our own "working… Stop" bar.
         val roots = screens()
-        android.util.Log.d("SpaceGoatHelper", "step=$step windows=${roots.map { it.packageName }}")
+        if (BuildLog.on) android.util.Log.d("SpaceGoatHelper", "step=$step " + roots.joinToString(" | ") { r -> "${r.packageName}: " + all(r).map { label(it) }.filter { it.isNotEmpty() }.take(25).joinToString(";") })
         if (roots.isNotEmpty()) {
             val root = Roots(roots)
             when (step) {
@@ -249,10 +252,26 @@ class CleanerService : AccessibilityService() {
         (n.text ?: n.contentDescription ?: "").toString().trim()
 
     /** A node whose text is exactly one of [texts] (first text wins). */
+    /** Every node under [r] (capped, to stay quick). */
+    private fun all(r: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+        val out = ArrayList<AccessibilityNodeInfo>()
+        val q = ArrayDeque<AccessibilityNodeInfo>().apply { add(r) }
+        while (q.isNotEmpty() && out.size < 3000) {
+            val n = q.removeFirst()
+            out += n
+            for (i in 0 until n.childCount) n.getChild(i)?.let { q.add(it) }
+        }
+        return out
+    }
+
+    private fun norm(s: String) = s.lowercase().replace("&", "and").replace(Regex("\\s+"), " ").trim()
+
+    /** A node whose text is one of [texts] (first text wins). Walks the whole tree itself. */
     private fun findText(root: Roots, texts: List<String>): AccessibilityNodeInfo? {
-        for (t in texts) for (r in root.list) {
-            val hit = r.findAccessibilityNodeInfosByText(t).firstOrNull { label(it).equals(t, ignoreCase = true) }
-            if (hit != null) return hit
+        val nodes = root.list.flatMap { all(it) }
+        for (t in texts) {
+            val want = norm(t)
+            nodes.firstOrNull { norm(label(it)) == want }?.let { return it }
         }
         return null
     }
