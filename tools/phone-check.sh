@@ -109,7 +109,7 @@ tap "Tick BigTest"
 tap "=Delete"; sleep 1
 tap "=Delete"
 sleep 0.3; shot 4b-deleting
-tap "=Stop" || { fails=$((fails-1)); log "Stop by position"; adb shell input tap 266 409; }
+adb shell input tap 266 409; log "pressed Stop"  # by position: the screen changes too fast for a uiautomator dump
 sleep 2
 shot 4c-stopped
 seen "Stopped" 10 || fail "Stop didn't stop the delete"
