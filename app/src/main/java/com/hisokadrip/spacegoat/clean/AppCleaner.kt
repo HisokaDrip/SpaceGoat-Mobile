@@ -155,8 +155,11 @@ class CleanerService : AccessibilityService() {
 
     private fun poll() {
         if (step == Step.Idle) return
-        val root = rootInActiveWindow
-        if (root != null) {
+        // Look in every window on screen except our own "working… Stop" bar.
+        val roots = screens()
+        android.util.Log.d("SpaceGoatHelper", "step=$step windows=${roots.map { it.packageName }}")
+        if (roots.isNotEmpty()) {
+            val root = Roots(roots)
             when (step) {
                 Step.OpenStorage -> {
                     // Some phones open straight on the storage page.
@@ -230,35 +233,51 @@ class CleanerService : AccessibilityService() {
 
     // ------------------------------------------------------------ finding things on screen
 
+    /** All the windows we search, treated as one screen. */
+    private class Roots(val list: List<AccessibilityNodeInfo>)
+
+    private fun screens(): List<AccessibilityNodeInfo> {
+        val out = ArrayList<AccessibilityNodeInfo>()
+        try {
+            windows?.forEach { w -> w.root?.let { r -> if (r.packageName?.toString() != packageName) out += r } }
+        } catch (e: Exception) { }
+        if (out.isEmpty()) rootInActiveWindow?.let { if (it.packageName?.toString() != packageName) out += it }
+        return out
+    }
+
     private fun label(n: AccessibilityNodeInfo): String =
         (n.text ?: n.contentDescription ?: "").toString().trim()
 
     /** A node whose text is exactly one of [texts] (first text wins). */
-    private fun findText(root: AccessibilityNodeInfo, texts: List<String>): AccessibilityNodeInfo? {
-        for (t in texts) {
-            val hit = root.findAccessibilityNodeInfosByText(t).firstOrNull { label(it).equals(t, ignoreCase = true) }
+    private fun findText(root: Roots, texts: List<String>): AccessibilityNodeInfo? {
+        for (t in texts) for (r in root.list) {
+            val hit = r.findAccessibilityNodeInfosByText(t).firstOrNull { label(it).equals(t, ignoreCase = true) }
             if (hit != null) return hit
         }
         return null
     }
 
-    private fun findButton(root: AccessibilityNodeInfo, texts: List<String>) = findText(root, texts)
+    private fun findButton(root: Roots, texts: List<String>) = findText(root, texts)
 
-    private fun byId(root: AccessibilityNodeInfo, id: String): AccessibilityNodeInfo? =
-        root.findAccessibilityNodeInfosByViewId(id).firstOrNull { it.isVisibleToUser }
+    private fun byId(root: Roots, id: String): AccessibilityNodeInfo? =
+        root.list.firstNotNullOfOrNull { r -> r.findAccessibilityNodeInfosByViewId(id).firstOrNull { it.isVisibleToUser } }
 
     private fun clickUp(n: AccessibilityNodeInfo): Boolean {
         var c: AccessibilityNodeInfo? = n
         while (c != null) {
-            if (c.isClickable) return c.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (c.isClickable) {
+                val done = c.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                android.util.Log.d("SpaceGoatHelper", "click '${label(n)}' -> $done")
+                return done
+            }
             c = c.parent
         }
         return false
     }
 
     /** Scrolls the page's list; false when it can't go further that way. */
-    private fun scroll(root: AccessibilityNodeInfo, down: Boolean): Boolean {
-        val q = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
+    private fun scroll(root: Roots, down: Boolean): Boolean {
+        val q = ArrayDeque<AccessibilityNodeInfo>().apply { addAll(root.list) }
         while (q.isNotEmpty()) {
             val n = q.removeFirst()
             if (n.isScrollable) {
