@@ -30,6 +30,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 enum class Tab(val label: String) { Home("Home"), Explore("Explore"), Clean("Clean up"), Dupes("Copies"), Biggest("Biggest") }
 
+/** How much one installed app uses. Data includes its cache. */
+data class AppUsage(val pkg: String, val label: String, val app: Long, val data: Long, val cache: Long) {
+    val total: Long get() = app + data
+}
+
 data class StorageInfo(val total: Long, val free: Long) {
     val used: Long get() = total - free
 }
@@ -85,7 +90,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var deleting by mutableStateOf<DeleteState?>(null)
     private var deleteCancel = AtomicBoolean(false)
 
+    // apps (needs "Usage access")
+    var usageAccess by mutableStateOf(false)
+    var apps by mutableStateOf<List<AppUsage>?>(null)
+    var appsLoading by mutableStateOf(false)
+    var showApps by mutableStateOf(false)
+
+    private fun checkUsageAccess(): Boolean {
+        val ctx = getApplication<Application>()
+        val ops = ctx.getSystemService(android.app.AppOpsManager::class.java) ?: return false
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ops.unsafeCheckOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), ctx.packageName)
+        } else {
+            @Suppress("DEPRECATION")
+            ops.checkOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), ctx.packageName)
+        }
+        return mode == android.app.AppOpsManager.MODE_ALLOWED
+    }
+
+    /** Asks Android how much each installed app uses (app, data and cache). */
+    fun loadApps() {
+        if (!usageAccess || appsLoading) return
+        appsLoading = true
+        viewModelScope.launch {
+            val list = withContext(Dispatchers.IO) {
+                val ctx = getApplication<Application>()
+                val ssm = ctx.getSystemService(android.app.usage.StorageStatsManager::class.java)
+                val pm = ctx.packageManager
+                val user = android.os.Process.myUserHandle()
+                pm.getInstalledApplications(0).mapNotNull { ai ->
+                    try {
+                        val st = ssm.queryStatsForPackage(android.os.storage.StorageManager.UUID_DEFAULT, ai.packageName, user)
+                        AppUsage(ai.packageName, pm.getApplicationLabel(ai).toString(), st.appBytes, st.dataBytes, st.cacheBytes)
+                    } catch (e: Exception) {
+                        null
+                    }
+                }.sortedByDescending { it.total }
+            }
+            apps = list
+            appsLoading = false
+        }
+    }
+
     fun checkAccess() {
+        val had = usageAccess
+        usageAccess = checkUsageAccess()
+        if (usageAccess && (!had || apps == null)) loadApps()
         hasAccess = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Environment.isExternalStorageManager()
         } else {

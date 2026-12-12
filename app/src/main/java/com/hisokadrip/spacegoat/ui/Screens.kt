@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -92,17 +93,11 @@ fun HomeScreen(vm: AppViewModel) {
                     Bar(if (st.total > 0) st.used.toFloat() / st.total else 0f, Modifier.fillMaxWidth())
                     Spacer(Modifier.height(6.dp))
                     Text("${formatBytes(st.free)} free", color = C.good, fontSize = 14.sp)
-                    vm.root?.let { r ->
-                        Spacer(Modifier.height(10.dp))
-                        Text("Your files: ${formatBytes(r.size)}. SpaceGoat can see and clean these.", color = C.text, fontSize = 14.sp)
-                        Text(
-                            "Apps, app data and Android itself: ${formatBytes((st.used - r.size).coerceAtLeast(0))}. Android keeps these private.",
-                            color = C.muted, fontSize = 13.sp,
-                        )
-                    }
+
                 }
             }
         }
+        if (vm.hasAccess) item { Breakdown(vm) }
         if (!vm.hasAccess) {
             item {
                 Card {
@@ -477,7 +472,132 @@ private fun HiddenNote(vm: AppViewModel) {
     val r = vm.root ?: return
     val hidden = (vm.storage.used - r.size).coerceAtLeast(0)
     Text(
-        "These are your files (${formatBytes(r.size)}). Apps, app data and Android itself use another ${formatBytes(hidden)} that Android keeps private.",
+        "These are your files (${formatBytes(r.size)}). Apps and Android itself use another ${formatBytes(hidden)}: see them on Home.",
         color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp),
     )
+}
+
+/** Where the used space goes: your files, apps, and Android itself. */
+@Composable
+private fun Breakdown(vm: AppViewModel) {
+    val ctx = LocalContext.current
+    val st = vm.storage
+    val files = vm.root?.size
+    val apps = vm.apps?.sumOf { it.total }
+    val system = if (files != null && apps != null) (st.used - files - apps).coerceAtLeast(0) else null
+    Card {
+        Column {
+            Text("What's using the space", color = C.text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.semantics { heading() })
+            Spacer(Modifier.height(10.dp))
+            if (st.used > 0) {
+                Row(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(C.line)) {
+                    listOf(files to C.accent, apps to C.cyan, system to C.warn).forEach { (v, c) ->
+                        if (v != null && v > 0) Box(Modifier.weight(v.toFloat().coerceAtLeast(1f)).fillMaxSize().background(c))
+                    }
+                    val known = (files ?: 0) + (apps ?: 0) + (system ?: 0)
+                    if (st.used - known > 0) Spacer(Modifier.weight((st.used - known).toFloat()))
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+            Legend(C.accent, "Your files", files?.let { formatBytes(it) } ?: "Scan to see")
+            if (!vm.usageAccess) {
+                Legend(C.cyan, "Apps and app data", "Needs Usage access")
+                Text(
+                    "Android tells SpaceGoat how big each app is only after you allow \"Usage access\" for it.",
+                    color = C.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp),
+                )
+                OutlinedButton(onClick = {
+                    try {
+                        ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+                    } catch (e: Exception) {
+                        ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                    }
+                }, modifier = Modifier.padding(top = 6.dp)) { Text("Allow Usage access") }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().clickable(role = Role.Button) { vm.showApps = true }.semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        Legend(C.cyan, "Apps and app data", apps?.let { formatBytes(it) } ?: "Working it out…")
+                    }
+                    Text("See apps ›", color = C.accent, fontSize = 14.sp)
+                }
+            }
+            Legend(C.warn, "Android system and other", system?.let { formatBytes(it) } ?: "—")
+            Legend(C.good, "Free", formatBytes(st.free))
+        }
+    }
+}
+
+@Composable
+private fun Legend(color: androidx.compose.ui.graphics.Color, label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(color))
+        Spacer(Modifier.width(10.dp))
+        Text(label, color = C.text, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Text(value, color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+// ---------------------------------------------------------------- Apps
+
+@Composable
+fun AppsScreen(vm: AppViewModel) {
+    val ctx = LocalContext.current
+    BackHandler { vm.showApps = false }
+    val list = vm.apps
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Row(Modifier.padding(start = 4.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { vm.showApps = false }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to Home") }
+                Text("Apps", color = C.text, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+            }
+            Text(
+                "How much space each app uses, biggest first. Tap an app to open its settings, where you can clear its cache, clear its data or uninstall it.",
+                color = C.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+        }
+        if (list == null) {
+            item { Text("Working it out…", color = C.muted, modifier = Modifier.padding(20.dp)) }
+        } else {
+            item {
+                Text(
+                    "${plural(list.size, "app")} · ${formatBytes(list.sumOf { it.total })} · ${formatBytes(list.sumOf { it.cache })} of it is cache",
+                    color = C.text, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                )
+            }
+            val max = (list.firstOrNull()?.total ?: 1L).coerceAtLeast(1L)
+            items(list, key = { it.pkg }) { a ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                        .clickable(role = Role.Button, onClickLabel = "open app settings") {
+                            ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${a.pkg}")))
+                        }
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "${a.label}, ${spokenBytes(a.total)}. App ${spokenBytes(a.app)}, data ${spokenBytes(a.data - a.cache)}, cache ${spokenBytes(a.cache)}"
+                        }
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(a.label, color = C.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Spacer(Modifier.width(8.dp))
+                            Text(formatBytes(a.total), color = C.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Bar(a.total.toFloat() / max, Modifier.fillMaxWidth(), C.cyan)
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            "App ${formatBytes(a.app)} · Data ${formatBytes((a.data - a.cache).coerceAtLeast(0))} · Cache ${formatBytes(a.cache)}",
+                            color = C.muted, fontSize = 12.sp,
+                        )
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(16.dp)) }
+    }
 }

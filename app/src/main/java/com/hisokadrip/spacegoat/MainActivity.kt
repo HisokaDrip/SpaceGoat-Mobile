@@ -74,7 +74,7 @@ fun App(vm: AppViewModel = viewModel()) {
     ) { pad ->
         Box(Modifier.fillMaxSize().background(C.bg).padding(pad)) {
             when (vm.tab) {
-                Tab.Home -> HomeScreen(vm)
+                Tab.Home -> if (vm.showApps) com.hisokadrip.spacegoat.ui.AppsScreen(vm) else HomeScreen(vm)
                 Tab.Explore -> ExploreScreen(vm)
                 Tab.Clean -> CleanScreen(vm)
                 Tab.Dupes -> DupesScreen(vm)

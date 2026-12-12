@@ -58,6 +58,7 @@ crashed() { adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime: Process: $P
 log "installing"
 adb install -r "$APK" || { fail "install"; echo FAIL > "$OUT/result.txt"; exit 1; }
 adb shell appops set $PKG MANAGE_EXTERNAL_STORAGE allow
+adb shell appops set $PKG GET_USAGE_STATS allow
 
 log "test files"
 adb shell 'mkdir -p /sdcard/Download /sdcard/DCIM/.thumbnails /sdcard/Movies/Trip /sdcard/EmptyOne/Inner'
@@ -125,6 +126,11 @@ n=$(adb shell 'ls /sdcard/Movies/Trip/clip.mp4 /sdcard/Download/clip-copy.mp4 2>
 
 tap "Biggest"; sleep 2; shot 11-biggest
 tap "Home"; sleep 2; shot 12-home-after
+seen "Android system and other" 10 || fail "home: no storage breakdown"
+tap "See apps"; sleep 4
+shot 13-apps
+seen "SpaceGoat" 20 || fail "apps list doesn't show SpaceGoat itself"
+adb shell input keyevent KEYCODE_BACK; sleep 2
 
 if crashed; then
   fail "app crashed"
