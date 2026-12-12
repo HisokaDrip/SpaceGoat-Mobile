@@ -40,6 +40,9 @@ object AppCleaner {
     )
 
     var status by mutableStateOf<Status?>(null)
+
+    /** Free space when the clean started, to show how much it freed. */
+    var freeBefore = 0L
     var service by mutableStateOf<CleanerService?>(null)
         internal set
 
@@ -73,6 +76,8 @@ class CleanerService : AccessibilityService() {
     private var stopFlag = false
     private var ok = 0
     private val failed = mutableListOf<String>()
+    private var lastScroll = 0L
+    private var scrollDown = true
     private var overlay: View? = null
     private var overlayText: TextView? = null
 
@@ -139,6 +144,7 @@ class CleanerService : AccessibilityService() {
     }
 
     private fun go(s: Step) {
+        if (s == Step.OpenStorage) scrollDown = true
         step = s
         stepStarted = System.currentTimeMillis()
         h.removeCallbacks(tick)
@@ -157,7 +163,12 @@ class CleanerService : AccessibilityService() {
                     if (findButton(root, cacheTexts + dataTexts) != null) { go(Step.Press); return }
                     val n = findText(root, storageTexts)
                     if (n != null && clickUp(n)) { go(Step.Press); return }
-                    scrollForward(root)
+                    // Give the page time to load, then scroll slowly looking for it (down, then back up).
+                    val now = System.currentTimeMillis()
+                    if (now - stepStarted > 2500 && now - lastScroll > 1200) {
+                        lastScroll = now
+                        if (!scroll(root, scrollDown)) scrollDown = !scrollDown
+                    }
                 }
                 Step.Press -> {
                     val b = if (mode == AppCleaner.Mode.Cache) {
@@ -181,7 +192,8 @@ class CleanerService : AccessibilityService() {
                 Step.Idle -> return
             }
         }
-        if (System.currentTimeMillis() - stepStarted > 8000) {
+        val limit = if (step == Step.OpenStorage) 16000 else 8000
+        if (System.currentTimeMillis() - stepStarted > limit) {
             failed += queue[idx].second
             done()
             return
@@ -199,10 +211,11 @@ class CleanerService : AccessibilityService() {
         h.removeCallbacks(tick)
         publish(finished = true)
         hideOverlay()
-        packageManager.getLaunchIntentForPackage(packageName)?.let {
-            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-            try { startActivity(it) } catch (e: Exception) { }
-        }
+        // Back to SpaceGoat, the same screen it was on.
+        val back = Intent(this, com.hisokadrip.spacegoat.MainActivity::class.java).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+        )
+        try { startActivity(back) } catch (e: Exception) { }
     }
 
     private fun cleanup() {
@@ -223,7 +236,7 @@ class CleanerService : AccessibilityService() {
     /** A node whose text is exactly one of [texts] (first text wins). */
     private fun findText(root: AccessibilityNodeInfo, texts: List<String>): AccessibilityNodeInfo? {
         for (t in texts) {
-            val hit = root.findAccessibilityNodeInfosByText(t).firstOrNull { label(it).equals(t, ignoreCase = true) && it.isVisibleToUser }
+            val hit = root.findAccessibilityNodeInfosByText(t).firstOrNull { label(it).equals(t, ignoreCase = true) }
             if (hit != null) return hit
         }
         return null
@@ -243,13 +256,17 @@ class CleanerService : AccessibilityService() {
         return false
     }
 
-    private fun scrollForward(root: AccessibilityNodeInfo) {
+    /** Scrolls the page's list; false when it can't go further that way. */
+    private fun scroll(root: AccessibilityNodeInfo, down: Boolean): Boolean {
         val q = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
         while (q.isNotEmpty()) {
             val n = q.removeFirst()
-            if (n.isScrollable) { n.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD); return }
+            if (n.isScrollable) {
+                return n.performAction(if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+            }
             for (i in 0 until n.childCount) n.getChild(i)?.let { q.add(it) }
         }
+        return false
     }
 
     // ------------------------------------------------------------ the small "working… Stop" bar

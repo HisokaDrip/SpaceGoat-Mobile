@@ -218,7 +218,7 @@ fun askAccess(ctx: android.content.Context) {
 @Composable
 fun ExploreScreen(vm: AppViewModel) {
     val ctx = LocalContext.current
-    val root = vm.root ?: return NeedScan { vm.tab = Tab.Home }
+    val root = vm.root ?: return NeedScan(vm, "Explore")
     val folder = vm.current ?: root
     var confirm by remember { mutableStateOf(false) }
     @Suppress("UNUSED_VARIABLE") val v = vm.treeVersion
@@ -280,7 +280,7 @@ fun CleanScreen(vm: AppViewModel) {
             "Nothing was cleared. Your phone may not allow this; use Storage settings instead."
         }
     }
-    vm.root ?: return NeedScan { vm.tab = Tab.Home }
+    vm.root ?: return NeedScan(vm, "Clean up")
     var confirm by remember { mutableStateOf(false) }
     val ticked = vm.junk.filter { it.id in vm.junkTicked }
     val total = ticked.sumOf { it.size }
@@ -354,7 +354,7 @@ private fun JunkRow(j: JunkItem, ticked: Boolean, onTick: () -> Unit) {
 @Composable
 fun DupesScreen(vm: AppViewModel) {
     val ctx = LocalContext.current
-    val root = vm.root ?: return NeedScan { vm.tab = Tab.Home }
+    val root = vm.root ?: return NeedScan(vm, "Copies")
     var confirm by remember { mutableStateOf(false) }
     val groups = vm.dupes
     Column(Modifier.fillMaxSize()) {
@@ -425,7 +425,7 @@ private fun GroupHeader(g: DupGroup) {
 @Composable
 fun BiggestScreen(vm: AppViewModel) {
     val ctx = LocalContext.current
-    val root = vm.root ?: return NeedScan { vm.tab = Tab.Home }
+    val root = vm.root ?: return NeedScan(vm, "Biggest")
     // null = everything, "apps" = apps only, else a file kind
     var filter by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf(false) }
@@ -569,7 +569,7 @@ fun openAppInfo(ctx: android.content.Context, pkg: String) {
 /** Starts a clean, or returns false if the helper is off. */
 private fun startClean(vm: AppViewModel, apps: List<AppUsage>, mode: AppCleaner.Mode): Boolean {
     if (!AppCleaner.ready) return false
-    vm.freeBeforeClean = vm.storage.free
+    AppCleaner.freeBefore = vm.storage.free
     AppCleaner.start(apps.map { it.pkg to it.label }, mode)
     return true
 }
@@ -845,7 +845,7 @@ fun AppCachesCard(vm: AppViewModel, msg: String?, onSystemClear: () -> Unit) {
 /** Shown when the helper finishes. */
 @Composable
 fun CleanResultDialog(vm: AppViewModel, st: AppCleaner.Status) {
-    val freed = (vm.storage.free - vm.freeBeforeClean).coerceAtLeast(0)
+    val freed = (vm.storage.free - AppCleaner.freeBefore).coerceAtLeast(0)
     val what = if (st.mode == AppCleaner.Mode.Cache) "cache" else "data"
     AlertDialog(
         onDismissRequest = { AppCleaner.dismiss() },

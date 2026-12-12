@@ -275,11 +275,16 @@ fun SortChips(current: com.hisokadrip.spacegoat.Sort, onPick: (com.hisokadrip.sp
 }
 
 @Composable
-fun NeedScan(onGo: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("Scan your storage first.", color = C.text, fontSize = 17.sp)
-        Spacer(Modifier.height(12.dp))
-        Button(onClick = onGo) { Text("Go to Home") }
+fun NeedScan(vm: com.hisokadrip.spacegoat.AppViewModel, title: String) {
+    Column(Modifier.fillMaxWidth()) {
+        Title(title, null, vm)
+        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Scan your storage first.", color = C.text, fontSize = 17.sp)
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = { if (vm.hasAccess) vm.scan() else vm.tab = com.hisokadrip.spacegoat.Tab.Home }) {
+                Text(if (vm.hasAccess) "Scan now" else "Go to Home")
+            }
+        }
     }
 }
 

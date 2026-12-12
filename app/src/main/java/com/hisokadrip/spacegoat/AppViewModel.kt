@@ -159,9 +159,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         StorageInfo(0, 0)
     }
 
-    /** Free space before an app clean started, to show how much it freed. */
-    var freeBeforeClean = 0L
-
     val busy: Boolean get() = scanning || appsLoading || dupesRunning
 
     /** The refresh button: scans files again, reloads app sizes, and redoes copies if they were shown. */
