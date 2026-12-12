@@ -65,7 +65,7 @@ object AppCleaner {
 }
 
 /** Step-by-step logging, for checking the helper on a test phone. */
-internal object BuildLog { val on = true }
+internal object BuildLog { val on = false }
 
 class CleanerService : AccessibilityService() {
     private enum class Step { Idle, OpenStorage, Press, Confirm, Settle }
@@ -286,7 +286,7 @@ class CleanerService : AccessibilityService() {
         while (c != null) {
             if (c.isClickable) {
                 val done = c.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                android.util.Log.d("SpaceGoatHelper", "click '${label(n)}' -> $done")
+                if (BuildLog.on) android.util.Log.d("SpaceGoatHelper", "click '${label(n)}' -> $done")
                 return done
             }
             c = c.parent
