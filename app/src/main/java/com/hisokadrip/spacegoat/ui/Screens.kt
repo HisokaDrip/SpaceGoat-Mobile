@@ -483,7 +483,7 @@ private fun HiddenNote(vm: AppViewModel) {
     val r = vm.root ?: return
     val hidden = (vm.storage.used - r.size).coerceAtLeast(0)
     Text(
-        "These are your files (${formatBytes(r.size)}). Apps and Android itself use another ${formatBytes(hidden)}. Tap "Apps and app data" below to see the apps.",
+        "These are your files (${formatBytes(r.size)}). Apps and Android itself use another ${formatBytes(hidden)}. Tap \"Apps and app data\" below to see the apps.",
         color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp),
     )
 }
